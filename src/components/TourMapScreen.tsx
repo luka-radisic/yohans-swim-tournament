@@ -3,16 +3,20 @@
 import React, { useState } from "react";
 import {
   ArrowLeft,
+  Camera,
   Flame,
+  Ghost,
   Lock,
   Medal,
   Play,
   Sparkles,
+  Star,
   Unlock,
 } from "lucide-react";
 import { audioEngine } from "@/game/audio";
 import { EVENT_LIST, EVENTS, VENUES, formatSwimTime } from "@/game/data";
 import {
+  CameraMode,
   DifficultyMode,
   EventKind,
   GameMode,
@@ -49,19 +53,22 @@ export function TourMapScreen({
   const effectiveEvent = EVENTS[effectiveEventId];
 
   const isVenueUnlocked = (v: VenueConfig) =>
-    mode !== "tour" ||
-    progress.unlockAllOverride ||
-    v.stage <= progress.unlockedStage;
+    mode !== "tour" || progress.unlockAllOverride || v.stage <= progress.unlockedStage;
 
   const setDifficulty = (d: DifficultyMode) => {
     audioEngine.playUiClick();
     onUpdateProgress({ difficulty: d });
   };
 
+  const setCam = (c: CameraMode) => {
+    audioEngine.playUiClick();
+    onUpdateProgress({ cameraMode: c });
+  };
+
   return (
     <div className="w-full h-dvh bg-gradient-to-b from-slate-950 via-sky-950 to-slate-950 flex flex-col overflow-hidden">
       {/* HEADER */}
-      <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 bg-slate-950/90 border-b-2 border-sky-500/40">
+      <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 bg-slate-950/95 border-b-2 border-sky-500/40">
         <div className="flex items-center gap-2.5">
           <button
             onClick={() => {
@@ -75,25 +82,44 @@ export function TourMapScreen({
           <div>
             <h1 className="font-pixel text-xs sm:text-sm text-amber-300">
               {mode === "tour"
-                ? "WORLD POOL TOUR (8 VENUES)"
+                ? "WORLD POOL TOUR (8 HD-2D VENUES)"
                 : mode === "versus"
-                  ? "2-PLAYER SPLIT-SCREEN RACE"
+                  ? "2-PLAYER VERSUS SELECT"
                   : "QUICK SWIM SELECT"}
             </h1>
             <p className="text-xs text-sky-300 font-semibold">
-              {mode === "tour"
-                ? "Win a medal at each pool to advance from Dumaguete to Paris!"
-                : "Pick any world-famous pool and any stroke event!"}
+              Hit exact DDR marks &amp; earn 3 Stars per pool to unlock kits &amp; coins!
             </p>
           </div>
         </div>
 
-        {/* DIFFICULTY & UNLOCK ALL CONTROLS */}
-        <div className="flex items-center gap-2">
+        {/* CAMERA VIEW + DIFFICULTY + GHOST + UNLOCK ALL */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Camera Mode Picker (AUTO / ISO 2.5D / SIDE HD-2D) */}
+          <div className="flex items-center rounded-lg overflow-hidden border-2 border-sky-500/60 bg-slate-900">
+            <span className="px-2 text-sky-300 hidden md:inline">
+              <Camera className="w-3.5 h-3.5" />
+            </span>
+            {(["auto", "iso", "side"] as CameraMode[]).map((c) => (
+              <button
+                key={c}
+                onClick={() => setCam(c)}
+                className={`px-2 py-1.5 font-pixel text-[7px] sm:text-[8px] uppercase ${
+                  progress.cameraMode === c
+                    ? "bg-sky-400 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {c === "auto" ? "AUTO" : c === "iso" ? "ISO 2.5D" : "SIDE"}
+              </button>
+            ))}
+          </div>
+
+          {/* Difficulty */}
           <div className="flex rounded-lg overflow-hidden border-2 border-slate-700 bg-slate-900">
             <button
               onClick={() => setDifficulty("arcade")}
-              className={`px-2.5 py-1.5 font-pixel text-[8px] ${
+              className={`px-2 py-1.5 font-pixel text-[7px] sm:text-[8px] ${
                 progress.difficulty === "arcade"
                   ? "bg-emerald-400 text-slate-950"
                   : "text-slate-400"
@@ -103,7 +129,7 @@ export function TourMapScreen({
             </button>
             <button
               onClick={() => setDifficulty("pro")}
-              className={`px-2.5 py-1.5 font-pixel text-[8px] flex items-center gap-1 ${
+              className={`px-2 py-1.5 font-pixel text-[7px] sm:text-[8px] flex items-center gap-1 ${
                 progress.difficulty === "pro"
                   ? "bg-amber-400 text-slate-950"
                   : "text-slate-400"
@@ -113,15 +139,28 @@ export function TourMapScreen({
             </button>
           </div>
 
+          {/* PB Ghost Toggle */}
+          <button
+            onClick={() => {
+              audioEngine.playUiClick();
+              onUpdateProgress({ ghostEnabled: !progress.ghostEnabled });
+            }}
+            className={`px-2 py-1.5 rounded-lg border-2 font-pixel text-[7px] sm:text-[8px] flex items-center gap-1 ${
+              progress.ghostEnabled
+                ? "bg-cyan-500/20 border-cyan-400 text-cyan-200"
+                : "bg-slate-900 border-slate-700 text-slate-500"
+            }`}
+          >
+            <Ghost className="w-3 h-3" /> GHOST
+          </button>
+
           {mode === "tour" && (
             <button
               onClick={() => {
                 audioEngine.playUiClick();
-                onUpdateProgress({
-                  unlockAllOverride: !progress.unlockAllOverride,
-                });
+                onUpdateProgress({ unlockAllOverride: !progress.unlockAllOverride });
               }}
-              className={`px-2.5 py-1.5 rounded-lg border-2 font-pixel text-[8px] flex items-center gap-1 ${
+              className={`px-2 py-1.5 rounded-lg border-2 font-pixel text-[7px] sm:text-[8px] flex items-center gap-1 ${
                 progress.unlockAllOverride
                   ? "bg-amber-400/20 border-amber-400 text-amber-300"
                   : "bg-slate-900 border-slate-700 text-slate-400"
@@ -138,10 +177,9 @@ export function TourMapScreen({
         </div>
       </header>
 
-      {/* BODY: 8 POOL GRID */}
+      {/* BODY */}
       <main className="flex-1 min-h-0 overflow-y-auto arcade-scroll p-3 sm:p-5">
         <div className="max-w-6xl mx-auto space-y-4">
-          {/* EVENT PICKER (for Quick Race & 2P Versus!) */}
           {mode !== "tour" && (
             <div className="pixel-card rounded-xl p-3">
               <div className="font-pixel text-[9px] text-sky-300 mb-2">
@@ -168,15 +206,14 @@ export function TourMapScreen({
             </div>
           )}
 
-          {/* 8 WORLD-FAMOUS POOLS CARDS */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* 8 HD-2D WORLD POOLS GRID */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {VENUES.map((venue) => {
               const unlocked = isVenueUnlocked(venue);
               const isSelected = venue.id === activeVenue.id;
               const medal = progress.stageMedals[venue.id];
-              const bestKey = `${venue.id}:${
-                mode === "tour" ? venue.defaultEvent : selectedEvent
-              }`;
+              const stars = progress.stageStars[venue.id] ?? 0;
+              const bestKey = `${venue.id}:${mode === "tour" ? venue.defaultEvent : selectedEvent}`;
               const best = progress.bestTimes[bestKey];
 
               return (
@@ -192,18 +229,21 @@ export function TourMapScreen({
                     !unlocked
                       ? "bg-slate-950/80 border-slate-800 opacity-55 cursor-not-allowed"
                       : isSelected
-                        ? "bg-slate-900 border-amber-400 ring-2 ring-amber-300/60 shadow-xl"
-                        : "bg-slate-900/80 border-slate-700 hover:border-sky-400"
+                        ? "bg-slate-900 border-amber-400 ring-2 ring-amber-300/60 shadow-2xl scale-[1.01]"
+                        : "bg-slate-900/85 border-slate-700 hover:border-sky-400"
                   }`}
                 >
                   <div className="relative">
-                    <VenuePixelThumbnail venue={venue} className="w-full h-24 object-cover" />
-                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/90 border border-sky-400 font-pixel text-[8px] text-amber-300">
+                    <VenuePixelThumbnail
+                      venue={venue}
+                      className="w-full h-28 object-cover rounded-md"
+                    />
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/90 border border-sky-400 font-pixel text-[7px] text-amber-300">
                       STG {venue.stage} · {venue.flag}
                     </span>
                     {!unlocked && (
-                      <div className="absolute inset-0 bg-slate-950/65 flex items-center justify-center rounded-sm">
-                        <Lock className="w-6 h-6 text-slate-400" />
+                      <div className="absolute inset-0 bg-slate-950/65 flex items-center justify-center rounded-md">
+                        <Lock className="w-6 h-6 text-slate-300" />
                       </div>
                     )}
                     {medal && (
@@ -219,6 +259,19 @@ export function TourMapScreen({
                         <Medal className="w-3 h-3" /> {medal.toUpperCase()}
                       </span>
                     )}
+                    {/* 3-Star Mastery Strip */}
+                    <div className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 bg-slate-950/85 px-1.5 py-0.5 rounded-full border border-slate-700">
+                      {[1, 2, 3].map((n) => (
+                        <Star
+                          key={n}
+                          className={`w-3 h-3 ${
+                            stars >= n
+                              ? "text-amber-300 fill-amber-300"
+                              : "text-slate-600"
+                          }`}
+                        />
+                      ))}
+                    </div>
                   </div>
 
                   <div>
@@ -230,7 +283,7 @@ export function TourMapScreen({
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[11px] font-bold">
                       <span className="text-emerald-300">
-                        {EVENTS[venue.defaultEvent].shortName}
+                        {EVENTS[venue.defaultEvent].shortName} · {venue.bpm} BPM
                       </span>
                       {best ? (
                         <span className="text-amber-300 font-pixel text-[8px]">
@@ -250,7 +303,7 @@ export function TourMapScreen({
         </div>
       </main>
 
-      {/* STICKY SELECTED POOL LAUNCH FOOTER */}
+      {/* LAUNCH FOOTER */}
       <footer className="shrink-0 bg-slate-950/95 border-t-2 border-amber-400/60 px-3 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="min-w-0 text-center sm:text-left">

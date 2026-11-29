@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import {
   Award,
   BookOpen,
+  Coins,
   Heart,
   Maximize2,
   Minimize2,
   Music,
   Play,
-  Shirt,
+  ShoppingBag,
+  Star,
   Swords,
   Trophy,
   Users,
@@ -17,8 +19,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { audioEngine } from "@/game/audio";
-import { KITS, VENUES } from "@/game/data";
-import { SwimRaceEngine } from "@/game/engine";
+import { KITS } from "@/game/data";
 import { SaveProgress } from "@/game/types";
 import { TessaPixelPortrait, YohanPixelPortrait } from "./PixelPortraits";
 
@@ -47,25 +48,8 @@ export function TitleScreen({
   onOpenTrophies,
   onOpenHowTo,
 }: TitleScreenProps) {
-  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const kit = KITS[progress.selectedKit] ?? KITS.club125;
-
-  // Live animated 16-bit pixel swimming background demo!
-  useEffect(() => {
-    const canvas = bgCanvasRef.current;
-    if (!canvas) return;
-    const demoVenue = VENUES[0]; // Dumaguete 12.5 Home Pool!
-    const engine = new SwimRaceEngine(canvas, {
-      venue: demoVenue,
-      eventId: "100m_fly",
-      mode: "tour",
-      difficulty: "arcade",
-      p1KitId: progress.selectedKit,
-      demoMode: true,
-    });
-    engine.start();
-    return () => engine.stop();
-  }, [progress.selectedKit]);
+  const totalStars = Object.values(progress.stageStars).reduce((a, b) => a + b, 0);
 
   const handleAction = (fn: () => void) => {
     audioEngine.unlock();
@@ -77,22 +61,34 @@ export function TitleScreen({
 
   return (
     <div className="relative w-full h-dvh overflow-hidden bg-slate-950 flex flex-col justify-between">
-      {/* LIVE 16-BIT PIXEL DEMO BACKGROUND */}
-      <canvas
-        ref={bgCanvasRef}
-        className="pixelated absolute inset-0 w-full h-full object-cover opacity-55"
+      {/* FULL-BLEED 4K STEAM HD-2D KEY ART BACKDROP! */}
+      <img
+        src="/art/title-keyart.jpg"
+        alt="Yohan's Swim Tournament Key Art"
+        className="absolute inset-0 w-full h-full object-cover object-top opacity-90"
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/75 via-slate-950/40 to-slate-950/92" />
+      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/45 via-slate-950/15 to-slate-950/95" />
 
-      {/* TOP BAR */}
-      <header className="relative z-10 flex items-center justify-between px-3 sm:px-6 pt-3">
-        <div className="flex items-center gap-2 bg-slate-950/80 border-2 border-red-500/80 rounded-lg px-2.5 py-1.5">
-          <span className="font-pixel text-[8px] sm:text-[10px] text-amber-300">
-            12.5 SWIM CLUB
-          </span>
-          <span className="text-xs text-slate-300 font-bold hidden sm:inline">
-            · Dumaguete City, PH
-          </span>
+      {/* TOP BAR: CLUB CREST + COINS / STARS + AUDIO & FULLSCREEN */}
+      <header className="relative z-10 flex items-center justify-between gap-2 px-3 sm:px-6 pt-3">
+        <div className="flex items-center gap-2">
+          <div className="bg-slate-950/85 border-2 border-red-500/80 rounded-lg px-2.5 py-1.5 backdrop-blur-sm">
+            <span className="font-pixel text-[8px] sm:text-[10px] text-amber-300">
+              12.5 SWIM CLUB
+            </span>
+            <span className="text-xs text-slate-300 font-bold hidden md:inline">
+              {" "}· Dumaguete City, PH
+            </span>
+          </div>
+          <div className="bg-slate-950/85 border border-amber-400/70 rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs font-bold backdrop-blur-sm">
+            <span className="flex items-center gap-1 text-amber-300">
+              <Coins className="w-3.5 h-3.5" /> {progress.coins}
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="flex items-center gap-1 text-yellow-300">
+              <Star className="w-3.5 h-3.5 fill-yellow-300" /> {totalStars}/24
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -106,12 +102,12 @@ export function TitleScreen({
             }}
             className={`px-2.5 py-1.5 rounded-lg border-2 font-pixel text-[8px] flex items-center gap-1.5 ${
               progress.musicEnabled
-                ? "bg-sky-500/90 border-sky-200 text-slate-950"
+                ? "bg-sky-400 border-sky-200 text-slate-950"
                 : "bg-slate-900/90 border-slate-700 text-slate-400"
             }`}
           >
             <Music className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">BGM</span>
+            <span className="hidden sm:inline">OST</span>
           </button>
           <button
             onClick={() => {
@@ -122,7 +118,7 @@ export function TitleScreen({
             }}
             className={`px-2.5 py-1.5 rounded-lg border-2 font-pixel text-[8px] flex items-center gap-1.5 ${
               progress.soundEnabled
-                ? "bg-emerald-500/90 border-emerald-200 text-slate-950"
+                ? "bg-emerald-400 border-emerald-200 text-slate-950"
                 : "bg-slate-900/90 border-slate-700 text-slate-400"
             }`}
           >
@@ -148,48 +144,45 @@ export function TitleScreen({
         </div>
       </header>
 
-      {/* CENTER HERO BANNER + CHARACTER CARDS */}
-      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto arcade-scroll flex flex-col items-center justify-center px-3 sm:px-6 py-2 gap-3 sm:gap-4 max-w-4xl w-full mx-auto">
-        {/* HERO PORTRAITS + TITLE CREST */}
-        <div className="flex flex-col items-center text-center">
-          <div className="flex items-center justify-center gap-3 sm:gap-5 mb-2.5">
-            <div className="flex flex-col items-center">
-              <YohanPixelPortrait
-                kit={kit}
-                className="w-14 h-14 sm:w-20 sm:h-20 ring-2 ring-amber-400"
-              />
-              <span className="mt-1 px-2 py-0.5 rounded bg-red-600 font-pixel text-[7px] sm:text-[8px] text-white">
-                YOHAN DACLAN
-              </span>
-            </div>
+      {/* CENTER HERO SHOWCASE + STEAM MENU BUTTONS (positioned lower so Yohan's 4K key art shines above!) */}
+      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto arcade-scroll flex flex-col items-center justify-end px-3 sm:px-6 pb-3 sm:pb-5 pt-24 sm:pt-36 gap-2.5 sm:gap-3 max-w-4xl w-full mx-auto">
+        <div className="flex items-center justify-center gap-3 sm:gap-5">
+          <div className="flex flex-col items-center">
+            <YohanPixelPortrait
+              kit={kit}
+              className="w-14 h-14 sm:w-20 sm:h-20 ring-2 ring-amber-400 shadow-2xl"
+            />
+            <span className="mt-1 px-2 py-0.5 rounded bg-red-600 font-pixel text-[7px] sm:text-[8px] text-white shadow">
+              YOHAN DACLAN
+            </span>
+          </div>
 
-            <div className="px-3 py-1.5 rounded-xl bg-slate-950/80 border-2 border-amber-400/80">
-              <div className="font-pixel text-[8px] sm:text-[10px] text-sky-300 tracking-widest">
-                16-BIT PIXEL WORLD TOUR
-              </div>
-              <h1 className="font-pixel text-base sm:text-2xl md:text-3xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-amber-300 to-orange-400 drop-shadow-[0_3px_0_rgba(2,6,23,1)] leading-snug mt-1">
-                YOHAN&apos;S SWIM
-                <br />
-                TOURNAMENT
-              </h1>
-              <div className="mt-1 flex items-center justify-center gap-2 text-[11px] sm:text-xs font-bold text-amber-200">
-                <span>WINGS OF SPEED</span>
-                <span className="text-sky-400">•</span>
-                <span>HEART OF A CHAMPION</span>
-              </div>
+          <div className="px-4 py-2 rounded-2xl bg-slate-950/88 border-2 border-amber-400/90 backdrop-blur-md shadow-2xl text-center">
+            <div className="font-pixel text-[8px] sm:text-[9px] text-sky-300 tracking-widest">
+              4K HD-2D · ISOMETRIC &amp; SIDE VIEW
             </div>
+            <h1 className="font-pixel text-base sm:text-2xl md:text-3xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-amber-300 to-orange-400 drop-shadow-[0_3px_0_rgba(2,6,23,1)] leading-snug mt-0.5">
+              YOHAN&apos;S SWIM
+              <br />
+              TOURNAMENT
+            </h1>
+            <div className="mt-0.5 flex items-center justify-center gap-2 text-[10px] sm:text-xs font-bold text-amber-200">
+              <span>WINGS OF SPEED</span>
+              <span className="text-sky-400">•</span>
+              <span>PRECISION RHYTHM EDITION</span>
+            </div>
+          </div>
 
-            <div className="flex flex-col items-center">
-              <TessaPixelPortrait className="w-14 h-14 sm:w-20 sm:h-20 ring-2 ring-rose-400" />
-              <span className="mt-1 px-2 py-0.5 rounded bg-rose-600 font-pixel text-[7px] sm:text-[8px] text-amber-200 flex items-center gap-1">
-                <Heart className="w-2.5 h-2.5 fill-amber-300 text-amber-300" />
-                MOM TESSA
-              </span>
-            </div>
+          <div className="flex flex-col items-center">
+            <TessaPixelPortrait className="w-14 h-14 sm:w-20 sm:h-20 ring-2 ring-rose-400 shadow-2xl" />
+            <span className="mt-1 px-2 py-0.5 rounded bg-rose-600 font-pixel text-[7px] sm:text-[8px] text-amber-200 flex items-center gap-1 shadow">
+              <Heart className="w-2.5 h-2.5 fill-amber-300 text-amber-300" />
+              MOM TESSA
+            </span>
           </div>
         </div>
 
-        {/* MAIN ARCADE ACTION GRID */}
+        {/* MAIN ACTION GRID */}
         <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
           <button
             onClick={() => handleAction(onOpenTour)}
@@ -199,7 +192,7 @@ export function TitleScreen({
             <div className="text-left">
               <div className="font-pixel text-xs sm:text-sm">WORLD POOL TOUR</div>
               <div className="text-xs font-bold text-slate-900">
-                8 Famous Pools · Dumaguete to Paris!
+                8 World Pools · 3-Star Mastery · PB Ghosts!
               </div>
             </div>
           </button>
@@ -222,20 +215,20 @@ export function TitleScreen({
             className="arcade-btn py-3 px-4 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 flex items-center justify-center gap-2"
           >
             <Users className="w-4 h-4 shrink-0" />
-            <span className="font-pixel text-[9px] sm:text-[10px]">2P SPLIT RACE</span>
+            <span className="font-pixel text-[9px] sm:text-[10px]">2P VERSUS</span>
           </button>
 
           <button
             onClick={() => handleAction(onOpenLocker)}
-            className="arcade-btn py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-200 flex items-center justify-center gap-2"
+            className="arcade-btn py-3 px-4 rounded-xl bg-slate-900/95 hover:bg-slate-800 text-sky-200 flex items-center justify-center gap-2"
           >
-            <Shirt className="w-4 h-4 text-amber-300 shrink-0" />
-            <span className="font-pixel text-[9px] sm:text-[10px]">KITS &amp; CAPS</span>
+            <ShoppingBag className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="font-pixel text-[9px] sm:text-[10px]">PRO SHOP &amp; KITS</span>
           </button>
 
           <button
             onClick={() => handleAction(onOpenTrophies)}
-            className="arcade-btn py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-200 flex items-center justify-center gap-2"
+            className="arcade-btn py-3 px-4 rounded-xl bg-slate-900/95 hover:bg-slate-800 text-amber-200 flex items-center justify-center gap-2"
           >
             <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
             <span className="font-pixel text-[9px] sm:text-[10px]">
@@ -246,19 +239,19 @@ export function TitleScreen({
 
         <button
           onClick={() => handleAction(onOpenHowTo)}
-          className="px-4 py-2 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/70 text-sky-200 font-pixel text-[9px] flex items-center gap-2"
+          className="px-4 py-2 rounded-full bg-slate-950/90 hover:bg-slate-800 border-2 border-sky-400/80 text-sky-200 font-pixel text-[9px] flex items-center gap-2 shadow-lg"
         >
           <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-          HOW TO SWIM: POP START · DIVE GLIDE · RHYTHM · FLIP TURN
+          HOW TO PLAY: DDR RHYTHM MARKS · NO MASHING · 15m DIVE · ISO VIEW
         </button>
       </main>
 
-      {/* BOTTOM FAMILY DEDICATION RIBBON */}
-      <footer className="relative z-10 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-center gap-3 text-[11px] sm:text-xs font-bold text-slate-300">
+      {/* DEDICATION FOOTER */}
+      <footer className="relative z-10 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-center gap-3 text-[11px] sm:text-xs font-bold text-slate-200">
         <span className="flex items-center gap-1 text-amber-300">
-          <Award className="w-3.5 h-3.5" /> Made with love for Yohan Daclan
+          <Award className="w-3.5 h-3.5" /> Starring Yohan Travis Daclan
         </span>
-        <span className="text-slate-600">|</span>
+        <span className="text-slate-500">|</span>
         <span className="flex items-center gap-1 text-rose-300">
           <Heart className="w-3.5 h-3.5 fill-rose-400" /> #1 Cheerleader: Mom Tessa
         </span>

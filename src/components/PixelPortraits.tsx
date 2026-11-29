@@ -1,9 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import { KitConfig, VenueConfig } from "@/game/types";
-import { drawTessaPortraitCanvas, drawYohanPortraitCanvas } from "@/game/sprites";
-import { drawVenueThumbnailCanvas } from "@/game/venues";
 
 export function YohanPixelPortrait({
   kit,
@@ -12,17 +10,12 @@ export function YohanPixelPortrait({
   kit: KitConfig;
   className?: string;
 }) {
-  const ref = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    if (ref.current) {
-      drawYohanPortraitCanvas(ref.current, kit);
-    }
-  }, [kit]);
-
   return (
-    <canvas
-      ref={ref}
-      className={`pixelated rounded-md border-2 border-amber-300 shadow-md ${className}`}
+    <img
+      src={kit.portraitSrc}
+      alt={kit.name}
+      draggable={false}
+      className={`object-cover rounded-lg border-2 border-amber-300 shadow-lg select-none ${className}`}
     />
   );
 }
@@ -32,39 +25,29 @@ export function TessaPixelPortrait({
 }: {
   className?: string;
 }) {
-  const ref = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    if (ref.current) {
-      drawTessaPortraitCanvas(ref.current);
-    }
-  }, []);
-
   return (
-    <canvas
-      ref={ref}
-      className={`pixelated rounded-md border-2 border-rose-300 shadow-md ${className}`}
+    <img
+      src="/art/hero-tessa.jpg"
+      alt="Mom Tessa"
+      draggable={false}
+      className={`object-cover rounded-lg border-2 border-rose-300 shadow-lg select-none ${className}`}
     />
   );
 }
 
 export function VenuePixelThumbnail({
   venue,
-  className = "w-full h-24",
+  className = "w-full h-28",
 }: {
   venue: VenueConfig;
   className?: string;
 }) {
-  const ref = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    if (ref.current) {
-      drawVenueThumbnailCanvas(ref.current, venue);
-    }
-  }, [venue]);
-
   return (
-    <canvas
-      ref={ref}
-      className={`pixelated block rounded-sm border-2 border-slate-700 ${className}`}
+    <img
+      src={venue.imageSrc}
+      alt={venue.name}
+      draggable={false}
+      className={`object-cover block rounded-md border-2 border-slate-700 select-none ${className}`}
     />
   );
 }

@@ -16,6 +16,20 @@ export type DifficultyMode = "arcade" | "pro";
 
 export type GameMode = "tour" | "quick" | "versus";
 
+export type CameraMode = "auto" | "iso" | "side";
+
+export type DiveStyle = "short" | "long";
+
+export type JudgeTier =
+  | "PERFECT"
+  | "GREAT"
+  | "GOOD"
+  | "EARLY_MISS"
+  | "LATE_MISS"
+  | "MASH_CAVITATION"
+  | "GLIDE_VIOLATION"
+  | "WRONG_ARM";
+
 export type SwimmerPhase =
   | "block_ready"
   | "block_charge"
@@ -25,11 +39,19 @@ export type SwimmerPhase =
   | "flip_turn"
   | "finished";
 
+export interface UpgradeLevels {
+  suit: number; // 1..5 reduces surface drag & lifts top speed
+  goggles: number; // 1..5 widens GREAT window slightly & adds beat lead-in
+  lungs: number; // 1..5 boosts O2 & breath recovery for long 15m dives
+  tessaCheer: number; // 1..5 extends Mega-Cheer duration & boosts deck props
+}
+
 export interface KitConfig {
   id: KitId;
   name: string;
   subtitle: string;
   badge: string;
+  portraitSrc: string;
   capColor: string;
   capStripe: string;
   capText: string;
@@ -40,7 +62,7 @@ export interface KitConfig {
   skinTone: string;
   skinShadow: string;
   isSpaceCat?: boolean;
-  unlockStage: number; // 0 = unlocked from start
+  unlockStage: number;
 }
 
 export interface EventConfig {
@@ -48,39 +70,37 @@ export interface EventConfig {
   name: string;
   shortName: string;
   distanceMeters: number;
-  laps: number; // 1 lap = 50m visual course
+  laps: number;
   strokesByLap: StrokeType[];
-  targetGoldTime: number; // seconds (arcade-paced!)
+  bpm: number;
+  targetGoldTime: number;
   worldRecordTime: number;
   description: string;
 }
 
 export interface VenueConfig {
   id: string;
-  stage: number; // 1..8
+  stage: number;
   name: string;
   city: string;
   country: string;
   flag: string;
+  imageSrc: string;
   defaultEvent: EventKind;
-  difficulty: number; // 0.72..1.05 rival pace multiplier
+  difficulty: number;
+  bpm: number;
   tagline: string;
   tessaQuote: string;
   polaroidCaption: string;
   palette: {
     skyTop: string;
     skyBottom: string;
-    roofPrimary: string;
-    roofAccent: string;
-    wallBg: string;
-    deckTop: string;
-    deckFront: string;
     waterSurface: string;
     waterMid: string;
     waterDeep: string;
     caustic: string;
-    crowdColors: string[];
     ambientGlow: string;
+    deckTint: string;
   };
   theme:
     | "dumaguete"
@@ -97,90 +117,132 @@ export interface RivalProfile {
   id: string;
   name: string;
   country: string;
+  archetype: "rocket" | "submarine" | "metronome" | "closer";
   capColor: string;
   suitColor: string;
   goggleColor: string;
   skinTone: string;
   skinShadow: string;
-  speedBias: number; // relative to stage difficulty
+  speedBias: number;
   diveSkill: number;
   turnSkill: number;
+}
+
+export interface WakeNode {
+  x: number; // world meters
+  y: number; // lane center meters
+  age: number;
+  width: number;
+  intensity: number;
+  cavitation: boolean;
+  gold: boolean;
+}
+
+export interface GhostFrame {
+  t: number; // elapsed seconds
+  x: number; // world X meters
+  z: number; // vertical meters (0 = surface, negative = underwater, positive = air)
+  d: number; // total distance meters
+  dir: 1 | -1;
+  phase: SwimmerPhase;
+  stroke: StrokeType;
 }
 
 export interface SwimmerState {
   id: string;
   name: string;
   isPlayer: boolean;
-  playerIndex: 0 | 1 | -1; // 0 = P1 (Yohan), 1 = P2, -1 = AI
-  lane: number; // 0..3 visual depth
+  playerIndex: 0 | 1 | -1;
+  lane: number; // 0..5 (Yohan is lane 2/3 center!)
+  laneY: number; // world meters Y across pool width
   kit: KitConfig;
+  archetype?: RivalProfile["archetype"];
 
   phase: SwimmerPhase;
-  lap: number; // 0-indexed
+  lap: number;
   totalLaps: number;
-  direction: 1 | -1; // 1 = left->right, -1 = right->left
-  xMeters: number; // 0..50 along pool
+  direction: 1 | -1;
+  xMeters: number; // 0..50
   totalDistanceMeters: number;
-  yDepth: number; // 0 = surface, negative = above water, positive = underwater depth (px)
+  zMeters: number; // +0.75 block, 0 surface, -1.35 deep underwater
   vx: number; // m/s
-  vy: number;
+  vz: number; // m/s
 
-  // Start block POP MARK & Short/Long jump
-  chargeValue: number; // 0..1 oscillating jump length gauge
+  // Start block POP MARK & Short/Long Jump
+  diveStyle: DiveStyle;
+  chargeValue: number; // 0..1 oscillating power coil
   chargeDir: 1 | -1;
   isCharging: boolean;
   reactionTime: number | null;
-  jumpLabel: "NONE" | "FALSE START" | "SHORT JUMP" | "LONG JUMP" | "PERFECT POP!";
+  falseStartLockTimer: number;
+  jumpLabel: "NONE" | "FALSE START" | "SHORT KNIFE" | "LONG WHIP" | "PERFECT POP!";
   diveAirDuration: number;
   diveAirTimer: number;
-  diveEntryDistance: number; // meters flown in air
+  diveEntryDistance: number;
 
-  // Underwater dive glide (longer vs shorter)
+  // Underwater Dive (Longer vs Shorter + Dolphin Kick Marks + 15m Gate)
   holdingDive: boolean;
   oxygen: number; // 0..100
-  underwaterDistance: number; // meters traveled underwater on current dive/turn
-  dolphinKickPhase: number; // 0..1 beat ring for underwater kicks
+  maxOxygen: number;
+  underwaterDistance: number;
+  dolphinKickPhase: number; // 0..1
+  dolphinKickSlotConsumed: number;
   dolphinKickCount: number;
-  dolphinKickCooldown: number;
   bestUnderwaterGlide: number;
-  autoBreakoutTriggered: boolean;
+  inBreakoutGate: boolean;
 
-  // Swimming stroke & rhythm
+  // Precision Rhythm & Strict Anti-Spam Cavitation Engine
   stroke: StrokeType;
-  beatPhase: number; // 0..1 cyclic rhythm beat
-  beatRate: number; // beats per second
+  beatIndex: number;
+  beatFrac: number; // 0..1 where 0.5 is exact hit mark!
+  lastConsumedBeat: number;
+  lastInputTimeSec: number;
   expectedSide: "L" | "R" | "BOTH";
-  breastStage: "pull" | "glide" | "kick";
-  breastHoldTimer: number;
+  strokeCycleStep: number; // Butterfly 0=PULL 1=KICK; Breast 0=PULL 1=KICK 2=GLIDE(NO PRESS!)
   holdingLeft: boolean;
   holdingRight: boolean;
-  lastLeftTapTime: number;
-  lastRightTapTime: number;
-  strokeAnimPhase: number; // 0..1 continuous animation cycle
-  strokePowerBoost: number; // transient burst from perfect stroke
+  lastLeftTapSec: number;
+  lastRightTapSec: number;
+  strokeAnimPhase: number;
+  strokeSurge: number;
   stamina: number; // 0..100
+  lacticWall: boolean;
   strokesSinceBreath: number;
   needsBreath: boolean;
 
-  // Combo & stats
+  // Strict Anti-Spam Lockout & Heat
+  lockoutTimer: number; // seconds disabled from thrusting
+  cavitationTimer: number; // drag spike duration
+  cavitationHeat: number; // 0..3 escalates on repeated mashing!
+  cavitationCount: number;
+  lastJudge: JudgeTier | null;
+  lastJudgeDeltaMs: number;
+  lastJudgeTimer: number;
+
+  // Combo & Stats
   combo: number;
   maxCombo: number;
   perfectHits: number;
+  greatHits: number;
   goodHits: number;
+  missHits: number;
   totalHits: number;
-  slipPenaltyTimer: number;
 
-  // Flip turn
+  // Flip Turn Bullseye
   turnWindowOpen: boolean;
   turnTriggered: boolean;
-  turnQuality: "NONE" | "PERFECT" | "GOOD" | "LATE";
+  turnQuality: "NONE" | "PERFECT" | "GREAT" | "GOOD" | "CRASH";
   turnTimer: number;
   perfectTurns: number;
 
-  // Tessa Cheer Boost
+  // Mom Tessa Mega-Cheer
   cheerMeter: number; // 0..100
-  boostActiveTimer: number; // seconds remaining
+  boostActiveTimer: number;
   boostCount: number;
+
+  // Wake Ribbon Pool
+  wake: WakeNode[];
+  wakeSampleTimer: number;
 
   // Finish
   finishTime: number | null;
@@ -190,7 +252,6 @@ export interface SwimmerState {
   aiReactionDelay: number;
   aiTargetUnderwater: number;
   aiNextKickTimer: number;
-  aiNextStrokeTimer: number;
 }
 
 export type TessaMood =
@@ -198,70 +259,88 @@ export type TessaMood =
   | "jog_cheer"
   | "hype_dance"
   | "super_cheer"
-  | "encourage"
+  | "coach_warn"
   | "victory";
 
 export interface TessaState {
-  xMeters: number; // runs along deck tracking Yohan!
+  xMeters: number;
   mood: TessaMood;
   animTimer: number;
   signText: string;
   signTimer: number;
+  popupText: string;
+  popupTimer: number;
+  popupTone: "hype" | "warn" | "gold";
   megaphoneWaveTimer: number;
-  jumpOffset: number;
 }
 
-export interface Particle {
-  x: number;
-  y: number;
+export interface Particle3D {
+  x: number; // meters
+  y: number; // meters
+  z: number; // meters
   vx: number;
   vy: number;
+  vz: number;
   size: number;
   color: string;
   alpha: number;
   life: number;
   maxLife: number;
   gravity: number;
-  kind: "splash" | "bubble" | "spark" | "confetti" | "ring" | "petal";
-  viewport: 0 | 1;
+  kind: "splash" | "bubble" | "spark" | "confetti" | "froth" | "ring";
 }
 
-export interface FloatingText {
-  x: number;
+export interface FloatingCallout {
+  x: number; // world meters
   y: number;
+  z: number;
   text: string;
+  subText?: string;
   color: string;
-  subColor?: string;
+  bgColor: string;
   life: number;
   maxLife: number;
   scale: number;
-  viewport: 0 | 1;
+}
+
+export interface RhythmNotePreview {
+  id: number;
+  offsetBeats: number; // 0 = right on hit gate, positive = upcoming
+  kind: "L" | "R" | "BOTH" | "KICK" | "GLIDE" | "BREATH" | "TURN" | "BREAKOUT";
+  consumed: boolean;
 }
 
 export interface RaceHudSnapshot {
-  raceState: "countdown" | "racing" | "finished";
-  countdownStage: "idle" | "ready" | "marks" | "go";
-  countdownText: string;
+  raceState: "countdown" | "racing" | "photo_finish" | "finished";
+  countdownStage: "ready" | "marks" | "go";
   elapsed: number;
+  bpm: number;
   venue: VenueConfig;
   event: EventConfig;
   mode: GameMode;
   difficulty: DifficultyMode;
+  cameraMode: CameraMode;
+  effectiveIsoBlend: number;
+  photoFinishActive: boolean;
+  ghostDeltaSec: number | null; // negative = AHEAD of PB Ghost!
   p1: {
     phase: SwimmerPhase;
     stroke: StrokeType;
+    diveStyle: DiveStyle;
     lap: number;
     totalLaps: number;
     rank: number;
     speed: number;
     oxygen: number;
     stamina: number;
+    lacticWall: boolean;
     cheerMeter: number;
     boostActive: boolean;
     combo: number;
     expectedSide: "L" | "R" | "BOTH";
-    breastStage: "pull" | "glide" | "kick";
+    strokeCycleStep: number;
     turnWindowOpen: boolean;
+    inBreakoutGate: boolean;
     needsBreath: boolean;
     chargeValue: number;
     underwaterDistance: number;
@@ -269,6 +348,12 @@ export interface RaceHudSnapshot {
     totalDistanceMeters: number;
     finishTime: number | null;
     reactionTime: number | null;
+    cavitationHeat: number;
+    lockoutActive: boolean;
+    lastJudge: JudgeTier | null;
+    lastJudgeDeltaMs: number;
+    beatFrac: number;
+    upcomingNotes: RhythmNotePreview[];
   };
   p2?: {
     phase: SwimmerPhase;
@@ -279,11 +364,17 @@ export interface RaceHudSnapshot {
     cheerMeter: number;
     boostActive: boolean;
     expectedSide: "L" | "R" | "BOTH";
-    breastStage: "pull" | "glide" | "kick";
     turnWindowOpen: boolean;
+    cavitationHeat: number;
+    lastJudge: JudgeTier | null;
     finishTime: number | null;
   };
-  tessaSign: string;
+  tessa: {
+    signText: string;
+    popupText: string;
+    popupTone: "hype" | "warn" | "gold";
+    popupVisible: boolean;
+  };
 }
 
 export interface RaceResult {
@@ -291,16 +382,26 @@ export interface RaceResult {
   eventId: EventKind;
   mode: GameMode;
   difficulty: DifficultyMode;
-  rank: number; // 1..4
+  rank: number;
   medal: "gold" | "silver" | "bronze" | "none";
+  starsEarned: number; // 0..3
+  starChecks: {
+    podium: boolean;
+    cleanRhythm: boolean;
+    championAce: boolean;
+  };
+  coinsEarned: number;
   finishTime: number;
   isNewBest: boolean;
   isNewRecord: boolean;
+  ghostSaved: boolean;
   reactionTime: number;
   jumpLabel: string;
   diveAirDistance: number;
   bestUnderwaterGlide: number;
-  rhythmAccuracy: number; // 0..100
+  rhythmAccuracy: number;
+  perfectCount: number;
+  cavitationCount: number;
   maxCombo: number;
   perfectTurns: number;
   tessaBoostsUsed: number;
@@ -313,22 +414,28 @@ export interface RaceResult {
     rank: number;
     capColor: string;
     suitColor: string;
+    deltaToWinner: number;
   }[];
-  p2Rank?: number;
-  p2Time?: number;
+  ghostFrames?: GhostFrame[];
 }
 
 export interface SaveProgress {
-  unlockedStage: number; // 1..8
+  unlockedStage: number;
   unlockAllOverride: boolean;
   selectedKit: KitId;
   difficulty: DifficultyMode;
+  cameraMode: CameraMode;
+  ghostEnabled: boolean;
+  pureTimeTrial: boolean; // ignores gear stat boosts for skill-pure leaderboard
   soundEnabled: boolean;
   musicEnabled: boolean;
   voicesEnabled: boolean;
-  stageMedals: Record<string, "gold" | "silver" | "bronze">; // venueId -> best medal
+  coins: number;
+  upgrades: UpgradeLevels;
+  stageMedals: Record<string, "gold" | "silver" | "bronze">;
+  stageStars: Record<string, number>; // venueId -> 0..3
   bestTimes: Record<string, number>; // `${venueId}:${eventId}` -> seconds
-  polaroidsUnlocked: string[]; // venueIds where player medaled
+  polaroidsUnlocked: string[];
   stats: {
     racesCompleted: number;
     goldMedals: number;
@@ -337,5 +444,6 @@ export interface SaveProgress {
     bestReaction: number | null;
     longestCombo: number;
     totalTessaBoosts: number;
+    zeroMashRaces: number;
   };
 }

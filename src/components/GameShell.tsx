@@ -8,14 +8,17 @@ import {
   VENUES,
   getVenueById,
   loadProgress,
+  saveGhostReplay,
   saveProgress,
 } from "@/game/data";
 import {
+  CameraMode,
   EventKind,
   GameMode,
   KitId,
   RaceResult,
   SaveProgress,
+  UpgradeLevels,
   VenueConfig,
 } from "@/game/types";
 import {
@@ -59,7 +62,6 @@ export function GameShell() {
 
   const [lastResult, setLastResult] = useState<RaceResult | null>(null);
 
-  // Hydrate saved career & register offline PWA service worker
   useEffect(() => {
     const loaded = loadProgress();
     setProgress(loaded);
@@ -74,9 +76,7 @@ export function GameShell() {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
@@ -86,10 +86,28 @@ export function GameShell() {
       const next: SaveProgress = {
         ...prev,
         ...patch,
+        upgrades: patch.upgrades ?? prev.upgrades,
         stageMedals: patch.stageMedals ?? prev.stageMedals,
+        stageStars: patch.stageStars ?? prev.stageStars,
         bestTimes: patch.bestTimes ?? prev.bestTimes,
         polaroidsUnlocked: patch.polaroidsUnlocked ?? prev.polaroidsUnlocked,
         stats: patch.stats ?? prev.stats,
+      };
+      saveProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handleBuyUpgrade = useCallback((key: keyof UpgradeLevels, cost: number) => {
+    setProgress((prev) => {
+      if (prev.coins < cost || prev.upgrades[key] >= 5) return prev;
+      const next: SaveProgress = {
+        ...prev,
+        coins: prev.coins - cost,
+        upgrades: {
+          ...prev.upgrades,
+          [key]: prev.upgrades[key] + 1,
+        },
       };
       saveProgress(next);
       return next;
@@ -121,101 +139,110 @@ export function GameShell() {
     []
   );
 
-  const handleRaceFinish = useCallback(
-    (rawResult: RaceResult) => {
-      const venue = getVenueById(rawResult.venueId);
-      const bestKey = `${rawResult.venueId}:${rawResult.eventId}`;
+  const handleRaceFinish = useCallback((rawResult: RaceResult) => {
+    const venue = getVenueById(rawResult.venueId);
+    const bestKey = `${rawResult.venueId}:${rawResult.eventId}`;
 
-      setProgress((prev) => {
-        const prevBest = prev.bestTimes[bestKey];
-        const isNewBest = prevBest === undefined || rawResult.finishTime < prevBest;
-        const nextBestTimes = isNewBest
-          ? { ...prev.bestTimes, [bestKey]: Number(rawResult.finishTime.toFixed(2)) }
-          : prev.bestTimes;
+    setProgress((prev) => {
+      const prevBest = prev.bestTimes[bestKey];
+      const isNewBest = prevBest === undefined || rawResult.finishTime < prevBest;
+      let ghostSaved = false;
+      if (isNewBest && rawResult.ghostFrames && rawResult.ghostFrames.length > 5) {
+        saveGhostReplay(rawResult.venueId, rawResult.eventId, rawResult.ghostFrames);
+        ghostSaved = true;
+      }
 
-        const nextStageMedals = { ...prev.stageMedals };
-        if (rawResult.medal !== "none") {
-          const existing = nextStageMedals[venue.id];
-          if (
-            !existing ||
-            MEDAL_RANK[rawResult.medal] > MEDAL_RANK[existing]
-          ) {
-            nextStageMedals[venue.id] = rawResult.medal;
-          }
+      const nextBestTimes = isNewBest
+        ? { ...prev.bestTimes, [bestKey]: Number(rawResult.finishTime.toFixed(2)) }
+        : prev.bestTimes;
+
+      const nextStageMedals = { ...prev.stageMedals };
+      if (rawResult.medal !== "none") {
+        const existing = nextStageMedals[venue.id];
+        if (!existing || MEDAL_RANK[rawResult.medal] > MEDAL_RANK[existing]) {
+          nextStageMedals[venue.id] = rawResult.medal;
         }
+      }
 
-        const nextPolaroids =
-          rawResult.medal !== "none" && !prev.polaroidsUnlocked.includes(venue.id)
-            ? [...prev.polaroidsUnlocked, venue.id]
-            : prev.polaroidsUnlocked;
+      const prevStars = prev.stageStars[venue.id] ?? 0;
+      const newStarsGain = Math.max(0, rawResult.starsEarned - prevStars);
+      const nextStageStars = {
+        ...prev.stageStars,
+        [venue.id]: Math.max(prevStars, rawResult.starsEarned),
+      };
 
-        let nextUnlockedStage = prev.unlockedStage;
-        let newlyUnlockedStage: number | undefined;
-        if (
-          rawResult.mode === "tour" &&
-          rawResult.medal !== "none" &&
-          venue.stage >= prev.unlockedStage &&
-          venue.stage < VENUES.length
-        ) {
-          nextUnlockedStage = venue.stage + 1;
-          newlyUnlockedStage = nextUnlockedStage;
-        }
+      const nextPolaroids =
+        rawResult.medal !== "none" && !prev.polaroidsUnlocked.includes(venue.id)
+          ? [...prev.polaroidsUnlocked, venue.id]
+          : prev.polaroidsUnlocked;
 
-        // Check if a new Kit was unlocked by reaching this stage!
-        let newlyUnlockedKit: KitId | undefined;
-        if (newlyUnlockedStage) {
-          const unlockedKit = KIT_LIST.find(
-            (k) => k.unlockStage === newlyUnlockedStage
-          );
-          if (unlockedKit) newlyUnlockedKit = unlockedKit.id;
-        }
+      let nextUnlockedStage = prev.unlockedStage;
+      let newlyUnlockedStage: number | undefined;
+      if (
+        rawResult.mode === "tour" &&
+        rawResult.medal !== "none" &&
+        venue.stage >= prev.unlockedStage &&
+        venue.stage < VENUES.length
+      ) {
+        nextUnlockedStage = venue.stage + 1;
+        newlyUnlockedStage = nextUnlockedStage;
+      }
 
-        const nextStats = {
-          racesCompleted: prev.stats.racesCompleted + 1,
-          goldMedals:
-            prev.stats.goldMedals + (rawResult.medal === "gold" ? 1 : 0),
-          silverMedals:
-            prev.stats.silverMedals + (rawResult.medal === "silver" ? 1 : 0),
-          bronzeMedals:
-            prev.stats.bronzeMedals + (rawResult.medal === "bronze" ? 1 : 0),
-          bestReaction:
-            prev.stats.bestReaction === null
-              ? rawResult.reactionTime
-              : Math.min(prev.stats.bestReaction, rawResult.reactionTime),
-          longestCombo: Math.max(prev.stats.longestCombo, rawResult.maxCombo),
-          totalTessaBoosts:
-            prev.stats.totalTessaBoosts + rawResult.tessaBoostsUsed,
-        };
+      let newlyUnlockedKit: KitId | undefined;
+      if (newlyUnlockedStage) {
+        const uk = KIT_LIST.find((k) => k.unlockStage === newlyUnlockedStage);
+        if (uk) newlyUnlockedKit = uk.id;
+      }
 
-        const updated: SaveProgress = {
-          ...prev,
-          unlockedStage: nextUnlockedStage,
-          stageMedals: nextStageMedals,
-          bestTimes: nextBestTimes,
-          polaroidsUnlocked: nextPolaroids,
-          stats: nextStats,
-        };
-        saveProgress(updated);
+      const totalCoinsEarned =
+        rawResult.coinsEarned + (isNewBest ? 75 : 0) + newStarsGain * 100;
 
-        setLastResult({
-          ...rawResult,
-          isNewBest,
-          newlyUnlockedStage,
-          newlyUnlockedKit,
-        });
-        return updated;
+      const nextStats = {
+        racesCompleted: prev.stats.racesCompleted + 1,
+        goldMedals: prev.stats.goldMedals + (rawResult.medal === "gold" ? 1 : 0),
+        silverMedals: prev.stats.silverMedals + (rawResult.medal === "silver" ? 1 : 0),
+        bronzeMedals: prev.stats.bronzeMedals + (rawResult.medal === "bronze" ? 1 : 0),
+        bestReaction:
+          prev.stats.bestReaction === null
+            ? rawResult.reactionTime
+            : Math.min(prev.stats.bestReaction, rawResult.reactionTime),
+        longestCombo: Math.max(prev.stats.longestCombo, rawResult.maxCombo),
+        totalTessaBoosts: prev.stats.totalTessaBoosts + rawResult.tessaBoostsUsed,
+        zeroMashRaces:
+          prev.stats.zeroMashRaces + (rawResult.cavitationCount === 0 ? 1 : 0),
+      };
+
+      const updated: SaveProgress = {
+        ...prev,
+        coins: prev.coins + totalCoinsEarned,
+        unlockedStage: nextUnlockedStage,
+        stageMedals: nextStageMedals,
+        stageStars: nextStageStars,
+        bestTimes: nextBestTimes,
+        polaroidsUnlocked: nextPolaroids,
+        stats: nextStats,
+      };
+      saveProgress(updated);
+
+      setLastResult({
+        ...rawResult,
+        coinsEarned: totalCoinsEarned,
+        isNewBest,
+        ghostSaved,
+        newlyUnlockedStage,
+        newlyUnlockedKit,
       });
+      return updated;
+    });
 
-      setScreen("podium");
-    },
-    []
-  );
+    setScreen("podium");
+  }, []);
 
   if (!hydrated) {
     return (
       <div className="w-full h-dvh bg-slate-950 flex items-center justify-center">
         <div className="font-pixel text-xs text-amber-300 animate-pulse">
-          LOADING POOL...
+          PREPARING OLYMPIC POOL...
         </div>
       </div>
     );
@@ -228,10 +255,15 @@ export function GameShell() {
         eventId={activeRace.eventId}
         mode={activeRace.mode}
         difficulty={progress.difficulty}
+        cameraMode={progress.cameraMode}
         p1KitId={progress.selectedKit}
         p2KitId={progress.selectedKit === "club125" ? "dumaguete" : "club125"}
+        upgrades={progress.upgrades}
+        pureTimeTrial={progress.pureTimeTrial}
+        ghostEnabled={progress.ghostEnabled}
         soundEnabled={progress.soundEnabled}
         isFullscreen={isFullscreen}
+        onChangeCameraMode={(m: CameraMode) => updateProgress({ cameraMode: m })}
         onToggleFullscreen={toggleFullscreen}
         onToggleSound={toggleSound}
         onExit={() => {
@@ -256,6 +288,11 @@ export function GameShell() {
           audioEngine.playUiClick();
           const nextV = getVenueById(nextId);
           startRace(nextV, nextV.defaultEvent, "tour");
+        }}
+        onOpenShop={() => {
+          audioEngine.playUiClick();
+          audioEngine.setMusic("menu");
+          setScreen("locker");
         }}
         onMenu={() => {
           audioEngine.playUiClick();
@@ -283,6 +320,10 @@ export function GameShell() {
       <LockerRoomScreen
         progress={progress}
         onSelectKit={(id) => updateProgress({ selectedKit: id })}
+        onBuyUpgrade={handleBuyUpgrade}
+        onTogglePureTrial={() =>
+          updateProgress({ pureTimeTrial: !progress.pureTimeTrial })
+        }
         onBack={() => setScreen("title")}
       />
     );
@@ -290,10 +331,7 @@ export function GameShell() {
 
   if (screen === "trophies") {
     return (
-      <MedalCabinetScreen
-        progress={progress}
-        onBack={() => setScreen("title")}
-      />
+      <MedalCabinetScreen progress={progress} onBack={() => setScreen("title")} />
     );
   }
 

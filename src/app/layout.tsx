@@ -17,7 +17,7 @@ const arcadeSans = Chakra_Petch({
 });
 
 export const metadata: Metadata = {
-  title: "Yohan's Swim Tournament — 16-Bit Pixel World Tour",
+  title: "Yohan's Swim Tournament — 4K HD-2D World Tour",
   description:
     "Swim across 8 world-famous Olympic pools as Yohan Daclan (12.5 Swim Club) with Mom Tessa cheering poolside! Built for iPad, Galaxy Z Fold 7, mobile, and desktop.",
   manifest: "/manifest.json",
