@@ -33,6 +33,17 @@ export interface ProjectedPoint {
   scale: number;
 }
 
+const FLAG_COLORS = ["#ef4444", "#ffffff", "#2563eb", "#facc15"];
+const FLAG_MARKS = [5, POOL_LENGTH_METERS - 5];
+const T_MARKS = [2, POOL_LENGTH_METERS - 2];
+const BREAKOUT_MARKS = [15, 35];
+const DISTANCE_MARKS = [5, 15, 25, 35, 45];
+const KICK_MARKS = [4.5, 7, 9.5, 12, 14.2];
+const RETURN_KICK_MARKS = [45.5, 43, 40.5, 38, 35.8];
+const DASH = [8, 6];
+const SHORT_DASH = [7, 5];
+const SOLID: number[] = [];
+
 export function projectPoint(
   wx: number,
   wy: number,
@@ -40,7 +51,8 @@ export function projectPoint(
   cam: CameraState,
   vw: number,
   vh: number,
-  basePxPerMeter: number
+  basePxPerMeter: number,
+  out: ProjectedPoint = { sx: 0, sy: 0, scale: 0 }
 ): ProjectedPoint {
   const dx = wx - cam.x;
   const dy = wy - cam.y;
@@ -65,42 +77,79 @@ export function projectPoint(
   // Isometric 2.5D anchors pool center at 63% so the full HD-2D stadium & landmarks shine in the top 38%!
   const anchorY = vh * (0.45 * (1 - b) + 0.63 * b);
 
-  return {
-    sx: vw * 0.5 + sideX * (1 - b) + isoX * b,
-    sy: anchorY + sideY * (1 - b) + isoY * b,
-    scale: (sideScale * (1 - b) + isoScale * b) / basePxPerMeter,
-  };
+  out.sx = vw * 0.5 + sideX * (1 - b) + isoX * b;
+  out.sy = anchorY + sideY * (1 - b) + isoY * b;
+  out.scale = (sideScale * (1 - b) + isoScale * b) / basePxPerMeter;
+  return out;
 }
 
 export class SwimWorldRenderer {
-  private venueImages = new Map<string, HTMLImageElement>();
+  private venueImages = new Map<string, HTMLImageElement | null>();
   private causticTile: HTMLCanvasElement | null = null;
+  // Only reuse points whose coordinates have been consumed before the next projection.
+  private readonly point = { sx: 0, sy: 0, scale: 0 };
+  private readonly wakeLeft: ProjectedPoint[] = [];
+  private readonly wakeRight: ProjectedPoint[] = [];
+  private readonly fonts;
+  private sky?: {
+    ctx: CanvasRenderingContext2D;
+    bottomY: number;
+    top: string;
+    bottom: string;
+    gradient: CanvasGradient;
+  };
 
   constructor() {
+    let pixel = '"Press Start 2P"';
+    let arcade = '"Chakra Petch"';
     if (typeof document !== "undefined") {
-      this.causticTile = this.buildCausticTile();
+      try {
+        this.causticTile = this.buildCausticTile();
+      } catch {
+        // A second canvas or pixel buffer may be unavailable on constrained devices.
+      }
+      if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        const styles = window.getComputedStyle(document.documentElement);
+        pixel = styles.getPropertyValue("--font-pixel").trim() || pixel;
+        arcade = styles.getPropertyValue("--font-arcade").trim() || arcade;
+      }
     }
+    arcade += ", system-ui, sans-serif";
+    this.fonts = {
+      small: `800 9px ${arcade}`,
+      label: `800 11px ${arcade}`,
+      callout: `900 15px ${arcade}`,
+      subtitle: `700 10px ${arcade}`,
+      block: `800 10px ${pixel}, monospace`,
+      finish: `800 12px ${pixel}, monospace`,
+    };
   }
 
   public preloadVenueImage(venue: VenueConfig): HTMLImageElement | null {
-    if (typeof window === "undefined") return null;
+    if (typeof window === "undefined" || typeof Image === "undefined") return null;
     const existing = this.venueImages.get(venue.imageSrc);
-    if (existing) return existing;
-    const img = new Image();
-    img.src = venue.imageSrc;
-    this.venueImages.set(venue.imageSrc, img);
-    return img;
+    if (existing !== undefined) return existing;
+    try {
+      const img = new Image();
+      img.src = venue.imageSrc;
+      this.venueImages.set(venue.imageSrc, img);
+      return img;
+    } catch {
+      // Keep the gradient backdrop without retrying a denied image every frame.
+      this.venueImages.set(venue.imageSrc, null);
+      return null;
+    }
   }
 
-  private buildCausticTile(): HTMLCanvasElement {
+  private buildCausticTile(): HTMLCanvasElement | null {
     const c = document.createElement("canvas");
     const size = 160;
     c.width = size;
     c.height = size;
     const ctx = c.getContext("2d");
-    if (!ctx) return c;
+    if (!ctx) return null;
 
-    // TRUE PER-PIXEL SEAMLESS TOROIDAL VORONOI LIQUID CAUSTICS (Dave the Diver / Mario Sunshine style!)
+    // Wrap distances across both axes so the Voronoi tile repeats seamlessly.
     const pts: [number, number][] = [];
     for (let i = 0; i < 18; i++) {
       // Deterministic golden-ratio Halton-like scatter for uniform organic water cells
@@ -122,7 +171,7 @@ export class SwimWorldRenderer {
           let dy = Math.abs(y - pts[i][1]);
           if (dx > half) dx = size - dx;
           if (dy > half) dy = size - dy;
-          const d = Math.sqrt(dx * dx + dy * dy);
+          const d = dx * dx + dy * dy;
           if (d < d1) {
             d2 = d1;
             d1 = d;
@@ -130,8 +179,8 @@ export class SwimWorldRenderer {
             d2 = d;
           }
         }
-        // Cell boundary edge intensity: razor-sharp bright liquid ridges where d2 - d1 -> 0!
-        const edge = Math.max(0, 1 - (d2 - d1) / 9.5);
+        // Only the two closest sites need actual distances for the edge glow.
+        const edge = Math.max(0, 1 - (Math.sqrt(d2) - Math.sqrt(d1)) / 9.5);
         const glow = Math.pow(edge, 2.4);
         const idx = (y * size + x) * 4;
         data[idx] = 210 + Math.round(glow * 45);
@@ -248,7 +297,7 @@ export class SwimWorldRenderer {
       ctx.globalAlpha = alpha;
       ctx.translate(p.sx, p.sy - lift);
       ctx.scale(c.scale * pop, c.scale * pop);
-      ctx.font = `900 15px "Chakra Petch", system-ui, sans-serif`;
+      ctx.font = this.fonts.callout;
       const tw = ctx.measureText(c.text).width;
       const padX = 12;
       const boxH = c.subText ? 34 : 24;
@@ -267,7 +316,7 @@ export class SwimWorldRenderer {
       ctx.fillText(c.text, 0, c.subText ? -5 : 1);
 
       if (c.subText) {
-        ctx.font = `700 10px "Chakra Petch", system-ui, sans-serif`;
+        ctx.font = this.fonts.subtitle;
         ctx.fillStyle = "#f8fafc";
         ctx.fillText(c.subText, 0, 9);
       }
@@ -282,12 +331,12 @@ export class SwimWorldRenderer {
       ctx.save();
       ctx.strokeStyle = "rgba(250, 204, 21, 0.92)";
       ctx.lineWidth = 3;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(DASH);
       ctx.beginPath();
       ctx.moveTo(wp.sx, 0);
       ctx.lineTo(wp.sx, vh);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(SOLID);
 
       // Top broadcast photo-finish banner
       ctx.fillStyle = "rgba(2, 6, 23, 0.86)";
@@ -296,7 +345,7 @@ export class SwimWorldRenderer {
       ctx.strokeStyle = "#facc15";
       ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.font = `800 12px "Press Start 2P", monospace`;
+      ctx.font = this.fonts.finish;
       ctx.fillStyle = "#fde047";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -335,10 +384,14 @@ export class SwimWorldRenderer {
     const pal = venue.palette;
 
     // Fallback atmospheric sky gradient
-    const skyG = ctx.createLinearGradient(0, 0, 0, bottomY);
-    skyG.addColorStop(0, pal.skyTop);
-    skyG.addColorStop(1, pal.skyBottom);
-    ctx.fillStyle = skyG;
+    const { skyTop: top, skyBottom: bottom } = pal;
+    if (this.sky?.ctx !== ctx || this.sky.bottomY !== bottomY || this.sky.top !== top || this.sky.bottom !== bottom) {
+      const gradient = ctx.createLinearGradient(0, 0, 0, bottomY);
+      gradient.addColorStop(0, top);
+      gradient.addColorStop(1, bottom);
+      this.sky = { ctx, bottomY, top, bottom, gradient };
+    }
+    ctx.fillStyle = this.sky.gradient;
     ctx.fillRect(0, 0, vw, bottomY + 14);
 
     if (img && img.complete && img.naturalWidth > 0) {
@@ -379,7 +432,7 @@ export class SwimWorldRenderer {
         }
       }
 
-      if (venue.theme === "tokyo") {
+      if (venue.id === "tokyo") {
         // Drifting glowing pink sakura petals!
         for (let p = 0; p < 18; p++) {
           const px = (p * 97 + time * 32) % vw;
@@ -481,6 +534,8 @@ export class SwimWorldRenderer {
       // Diagonal sun shafts
       for (let i = 0; i < 10; i++) {
         const rx = ((i * 175 - cam.x * ppm * 0.45 + time * 18) % (vw + 240)) - 120;
+        // The clipped shaft spans rx - 78 to rx + 46. Allow for edge antialiasing.
+        if (rx + 48 < poolX0 || rx - 80 > poolX1) continue;
         const a = 0.06 + 0.035 * Math.sin(time * 2.1 + i);
         const sg = ctx.createLinearGradient(rx, waterY, rx - 55, floorY);
         sg.addColorStop(0, `rgba(224, 249, 255, ${a * 1.8})`);
@@ -500,7 +555,6 @@ export class SwimWorldRenderer {
         ctx.globalCompositeOperation = "screen";
         ctx.globalAlpha = 0.24;
         const tw = this.causticTile.width;
-        const th = this.causticTile.height;
         const off1 = ((time * 22 - cam.x * ppm * 0.5) % tw + tw) % tw;
         const off2 = ((-time * 16 - cam.x * ppm * 0.35) % tw + tw) % tw;
         for (let x = -tw; x < vw + tw; x += tw) {
@@ -514,19 +568,19 @@ export class SwimWorldRenderer {
       }
 
       // Crisp Pool Wall Distance Markers (5m, 15m FINA RED BREAKOUT, 25m, 35m, 45m)
-      for (const m of [5, 15, 25, 35, 45]) {
-        const mp = projectPoint(m, laneY, 0, cam, vw, vh, ppm);
+      for (const m of DISTANCE_MARKS) {
+        const mp = projectPoint(m, laneY, 0, cam, vw, vh, ppm, this.point);
         const is15 = m === 15 || m === 35;
         ctx.strokeStyle = is15 ? "rgba(248, 113, 113, 0.72)" : "rgba(255, 255, 255, 0.16)";
         ctx.lineWidth = is15 ? 2.5 : 1.5;
-        ctx.setLineDash(is15 ? [7, 5] : []);
+        ctx.setLineDash(is15 ? SHORT_DASH : SOLID);
         ctx.beginPath();
         ctx.moveTo(mp.sx, waterY + 4);
         ctx.lineTo(mp.sx, floorY);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(SOLID);
 
-        ctx.font = `800 11px "Chakra Petch", sans-serif`;
+        ctx.font = this.fonts.label;
         ctx.textAlign = "center";
         ctx.fillStyle = is15 ? "#fca5a5" : "rgba(224, 242, 254, 0.75)";
         ctx.fillText(is15 ? `${m}m BREAKOUT` : `${m}m`, mp.sx, floorY - 12);
@@ -534,11 +588,8 @@ export class SwimWorldRenderer {
 
       // Glowing Underwater Dolphin-Kick Chevrons when player is underwater!
       if (focusSwimmer.phase === "underwater") {
-        const kickMarks = focusSwimmer.direction === 1
-          ? [4.5, 7.0, 9.5, 12.0, 14.2]
-          : [45.5, 43.0, 40.5, 38.0, 35.8];
-        for (const km of kickMarks) {
-          const kp = projectPoint(km, laneY, -1.05, cam, vw, vh, ppm);
+        for (const km of focusSwimmer.direction === 1 ? KICK_MARKS : RETURN_KICK_MARKS) {
+          const kp = projectPoint(km, laneY, -1.05, cam, vw, vh, ppm, this.point);
           const isGate = Math.abs(km - 14.2) < 0.5 || Math.abs(km - 35.8) < 0.5;
           ctx.save();
           ctx.translate(kp.sx, kp.sy);
@@ -580,17 +631,28 @@ export class SwimWorldRenderer {
     this.drawSideLaneRope(ctx, cam, laneY, vw, vh, ppm, waterY + 4, time, beatPulse);
 
     // Side View: Keep focus razor-sharp on Yohan! Render only 2 nearest rivals softly in background water depth
-    const rivalsSorted = swimmers
-      .filter((sw) => sw !== focusSwimmer)
-      .sort(
-        (a, b) =>
-          Math.abs(a.xMeters - focusSwimmer.xMeters) -
-          Math.abs(b.xMeters - focusSwimmer.xMeters)
-      )
-      .slice(0, 2);
-    const drawOrder = [...rivalsSorted, focusSwimmer];
+    let nearest: SwimmerState | undefined;
+    let second: SwimmerState | undefined;
+    let firstGap = Infinity;
+    let secondGap = Infinity;
+    for (const rival of swimmers) {
+      if (rival === focusSwimmer) continue;
+      const gap = Math.abs(rival.xMeters - focusSwimmer.xMeters);
+      // Strict comparisons preserve input order for equal distances.
+      if (gap < firstGap) {
+        second = nearest;
+        secondGap = firstGap;
+        nearest = rival;
+        firstGap = gap;
+      } else if (gap < secondGap) {
+        second = rival;
+        secondGap = gap;
+      }
+    }
 
-    for (const sw of drawOrder) {
+    for (let i = 0; i < 3; i++) {
+      const sw = i === 0 ? nearest : i === 1 ? second : focusSwimmer;
+      if (!sw) continue;
       const isFocus = sw === focusSwimmer;
       const p = projectPoint(
         sw.xMeters,
@@ -614,10 +676,7 @@ export class SwimWorldRenderer {
         this.drawWakeRibbonSide(ctx, sw, cam, vw, vh, ppm, waterY);
       }
 
-      ctx.save();
-      if (!isFocus) ctx.globalAlpha = 0.38;
-      this.drawHighResSwimmer(ctx, sw, p.sx, p.sy, p.scale * (isFocus ? 1.32 : 0.88), time, false);
-      ctx.restore();
+      this.drawHighResSwimmer(ctx, sw, p.sx, p.sy, p.scale * (isFocus ? 1.32 : 0.88), time, false, !isFocus);
     }
 
     // PB Ghost Swimmer Silhouette in Lane!
@@ -761,7 +820,7 @@ export class SwimWorldRenderer {
       ctx.stroke();
 
       // T-mark crossbars at 2m & 48m!
-      for (const tx of [2, POOL_LENGTH_METERS - 2]) {
+      for (const tx of T_MARKS) {
         const ta = projectPoint(tx, ly - 0.55, -1.2, cam, vw, vh, ppm);
         const tb = projectPoint(tx, ly + 0.55, -1.2, cam, vw, vh, ppm);
         ctx.strokeStyle = "rgba(2, 6, 23, 0.5)";
@@ -774,17 +833,17 @@ export class SwimWorldRenderer {
     }
 
     // Red 15.0m FINA Underwater Breakout Laser Line across ALL 6 Lanes!
-    for (const m15 of [15, 35]) {
+    for (const m15 of BREAKOUT_MARKS) {
       const a = projectPoint(m15, 0, -0.1, cam, vw, vh, ppm);
       const c = projectPoint(m15, poolWidth, -0.1, cam, vw, vh, ppm);
       ctx.strokeStyle = "rgba(248, 113, 113, 0.7)";
       ctx.lineWidth = 2.5;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(DASH);
       ctx.beginPath();
       ctx.moveTo(a.sx, a.sy);
       ctx.lineTo(c.sx, c.sy);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(SOLID);
     }
 
     // Subtle Specular Floodlight Shimmer Glints across the water!
@@ -792,7 +851,7 @@ export class SwimWorldRenderer {
     for (let g = 0; g < 18; g++) {
       const gx = (g * 3.1 + Math.sin(time * 0.5 + g)) % POOL_LENGTH_METERS;
       const gy = ((g * 4.7) % (poolWidth - 1)) + 0.5;
-      const gp = projectPoint(gx, gy, 0, cam, vw, vh, ppm);
+      const gp = projectPoint(gx, gy, 0, cam, vw, vh, ppm, this.point);
       const a = 0.08 + 0.12 * Math.max(0, Math.sin(time * 4.5 + g * 1.9));
       ctx.fillStyle = `rgba(224, 249, 255, ${a})`;
       ctx.beginPath();
@@ -826,7 +885,7 @@ export class SwimWorldRenderer {
     // Starting Blocks lined up diagonally along 0m bulkhead!
     for (let l = NUM_LANES - 1; l >= 0; l--) {
       const ly = (l + 0.5) * LANE_WIDTH_METERS;
-      const bp = projectPoint(-0.4, ly, 0.35, cam, vw, vh, ppm);
+      const bp = projectPoint(-0.4, ly, 0.35, cam, vw, vh, ppm, this.point);
       this.drawIsoStartingBlock(ctx, bp.sx, bp.sy, bp.scale, l + 1, l === YOHAN_LANE_INDEX);
     }
 
@@ -836,13 +895,13 @@ export class SwimWorldRenderer {
       this.drawIsoLaneRope(ctx, (l + 1) * LANE_WIDTH_METERS, cam, vw, vh, ppm, time, beatPulse);
 
       // Swimmers in this lane
-      const laneSwimmers = swimmers.filter((sw) => sw.lane === l);
-      for (const sw of laneSwimmers) {
+      for (const sw of swimmers) {
+        if (sw.lane !== l) continue;
         // 19.47° Analytic Kelvin V-Wake Polygon in true 2.5D Isometric Perspective!
         this.drawKelvinWakeIso(ctx, sw, cam, vw, vh, ppm);
 
         // Floor shadow
-        const sp = projectPoint(sw.xMeters, sw.laneY, -1.2, cam, vw, vh, ppm);
+        const sp = projectPoint(sw.xMeters, sw.laneY, -1.2, cam, vw, vh, ppm, this.point);
         ctx.fillStyle = "rgba(2, 6, 23, 0.25)";
         ctx.beginPath();
         ctx.ellipse(sp.sx, sp.sy, 26 * sp.scale, 7 * sp.scale, 0.18, 0, Math.PI * 2);
@@ -852,16 +911,17 @@ export class SwimWorldRenderer {
         const isFocus = sw === focusSwimmer;
         this.drawHighResSwimmer(ctx, sw, p.sx, p.sy, p.scale * (isFocus ? 1.05 : 0.92), time, true);
 
-        // Crisp lane tag pill for Yohan & rivals
+        // Crisp lane tag pill for Yohan, P2, & rivals
         ctx.save();
-        ctx.font = `800 ${isFocus ? 11 : 9}px "Chakra Petch", sans-serif`;
+        ctx.font = isFocus || sw.isPlayer ? this.fonts.label : this.fonts.small;
         ctx.textAlign = "center";
-        if (isFocus) {
+        if (isFocus || sw.isPlayer) {
+          const isP1 = sw.playerIndex === 0;
           ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
           this.roundRect(ctx, p.sx - 28, p.sy - 38, 56, 16, 4);
           ctx.fill();
-          ctx.fillStyle = "#fde047";
-          ctx.fillText("YOHAN ★", p.sx, p.sy - 27);
+          ctx.fillStyle = isP1 ? "#fde047" : "#34d399";
+          ctx.fillText(isP1 ? "YOHAN ★" : "P2 ★", p.sx, p.sy - 27);
         } else {
           ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
           ctx.fillText(sw.name, p.sx, p.sy - 26);
@@ -918,29 +978,30 @@ export class SwimWorldRenderer {
   ): void {
     if (sw.wake.length < 2) return;
 
-    const leftPts: ProjectedPoint[] = [];
-    const rightPts: ProjectedPoint[] = [];
+    const leftPts = this.wakeLeft;
+    const rightPts = this.wakeRight;
+    const count = sw.wake.length;
 
-    for (let i = 0; i < sw.wake.length; i++) {
-      const n = sw.wake[i];
-      // Clamped inside 2.5m lane rope!
-      const halfW = Math.min(1.08, n.width);
-      leftPts.push(projectPoint(n.x, n.y + halfW, 0, cam, vw, vh, ppm));
-      rightPts.push(projectPoint(n.x, n.y - halfW, 0, cam, vw, vh, ppm));
+    for (let i = 0; i < count; i++) {
+      const x = sw.wake[i];
+      // Kelvin wake half-angle, clamped inside the lane.
+      const halfW = Math.min(1.08, 0.28 + Math.abs(sw.wakeOriginX - x) * 0.3536);
+      leftPts[i] = projectPoint(x, sw.laneY + halfW, 0, cam, vw, vh, ppm, leftPts[i]);
+      rightPts[i] = projectPoint(x, sw.laneY - halfW, 0, cam, vw, vh, ppm, rightPts[i]);
     }
 
     const head = sw.wake[sw.wake.length - 1];
-    const headPt = projectPoint(head.x, head.y, 0, cam, vw, vh, ppm);
+    const headPt = projectPoint(head, sw.laneY, 0, cam, vw, vh, ppm);
     const tail = sw.wake[0];
-    const tailPt = projectPoint(tail.x, tail.y, 0, cam, vw, vh, ppm);
+    const tailPt = projectPoint(tail, sw.laneY, 0, cam, vw, vh, ppm);
 
     ctx.save();
     // Soft translucent turquoise/gold V-wake body!
     const grad = ctx.createLinearGradient(headPt.sx, headPt.sy, tailPt.sx, tailPt.sy);
-    if (head.cavitation) {
+    if (sw.wakeCavitation) {
       grad.addColorStop(0, "rgba(226, 232, 240, 0.72)");
       grad.addColorStop(1, "rgba(148, 163, 184, 0)");
-    } else if (head.gold || sw.boostActiveTimer > 0) {
+    } else if (sw.wakeGold || sw.boostActiveTimer > 0) {
       grad.addColorStop(0, "rgba(254, 240, 138, 0.85)");
       grad.addColorStop(0.45, "rgba(56, 189, 248, 0.45)");
       grad.addColorStop(1, "rgba(56, 189, 248, 0)");
@@ -956,23 +1017,23 @@ export class SwimWorldRenderer {
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(leftPts[0].sx, leftPts[0].sy);
-    for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].sx, leftPts[i].sy);
-    for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i].sx, rightPts[i].sy);
+    for (let i = 1; i < count; i++) ctx.lineTo(leftPts[i].sx, leftPts[i].sy);
+    for (let i = count - 1; i >= 0; i--) ctx.lineTo(rightPts[i].sx, rightPts[i].sy);
     ctx.closePath();
     ctx.fill();
 
     // Crisp outer foam crests!
-    ctx.strokeStyle = head.gold || sw.boostActiveTimer > 0 ? "rgba(253, 224, 71, 0.9)" : "rgba(255, 255, 255, 0.75)";
-    ctx.lineWidth = head.cavitation ? 3.5 : 2;
+    ctx.strokeStyle = sw.wakeGold || sw.boostActiveTimer > 0 ? "rgba(253, 224, 71, 0.9)" : "rgba(255, 255, 255, 0.75)";
+    ctx.lineWidth = sw.wakeCavitation ? 3.5 : 2;
     ctx.beginPath();
-    for (let i = 0; i < leftPts.length; i++) {
+    for (let i = 0; i < count; i++) {
       if (i === 0) ctx.moveTo(leftPts[i].sx, leftPts[i].sy);
       else ctx.lineTo(leftPts[i].sx, leftPts[i].sy);
     }
     ctx.stroke();
 
     ctx.beginPath();
-    for (let i = 0; i < rightPts.length; i++) {
+    for (let i = 0; i < count; i++) {
       if (i === 0) ctx.moveTo(rightPts[i].sx, rightPts[i].sy);
       else ctx.lineTo(rightPts[i].sx, rightPts[i].sy);
     }
@@ -992,11 +1053,11 @@ export class SwimWorldRenderer {
     if (sw.wake.length < 2) return;
     const head = sw.wake[sw.wake.length - 1];
     const tail = sw.wake[0];
-    const hp = projectPoint(head.x, sw.laneY, 0, cam, vw, vh, ppm);
-    const tp = projectPoint(tail.x, sw.laneY, 0, cam, vw, vh, ppm);
+    const hp = projectPoint(head, sw.laneY, 0, cam, vw, vh, ppm);
+    const tp = projectPoint(tail, sw.laneY, 0, cam, vw, vh, ppm);
 
     const grad = ctx.createLinearGradient(hp.sx, waterY, tp.sx, waterY);
-    if (head.cavitation) {
+    if (sw.wakeCavitation) {
       grad.addColorStop(0, "rgba(226, 232, 240, 0.75)");
       grad.addColorStop(1, "rgba(226, 232, 240, 0)");
     } else if (sw.boostActiveTimer > 0) {
@@ -1012,7 +1073,7 @@ export class SwimWorldRenderer {
     ctx.fillStyle = grad;
     const x0 = Math.min(hp.sx, tp.sx);
     const w = Math.abs(hp.sx - tp.sx);
-    ctx.fillRect(x0, waterY - 3, w, head.cavitation ? 13 : 8);
+    ctx.fillRect(x0, waterY - 3, w, sw.wakeCavitation ? 13 : 8);
     ctx.restore();
   }
 
@@ -1027,7 +1088,7 @@ export class SwimWorldRenderer {
     beatPulse: number
   ): void {
     for (let m = 0; m < POOL_LENGTH_METERS; m += 0.65) {
-      const p = projectPoint(m, yMeters, 0, cam, vw, vh, ppm);
+      const p = projectPoint(m, yMeters, 0, cam, vw, vh, ppm, this.point);
       if (p.sx < -20 || p.sx > vw + 20) continue;
       const bob = Math.sin(time * 5 + m * 1.4) * 1.4 + beatPulse * 1.2;
       let col = Math.floor(m) % 2 === 0 ? "#ffffff" : "#0284c7";
@@ -1054,7 +1115,7 @@ export class SwimWorldRenderer {
     beatPulse: number
   ): void {
     for (let m = 0; m < POOL_LENGTH_METERS; m += 0.45) {
-      const p = projectPoint(m, laneY, 0, cam, vw, vh, ppm);
+      const p = projectPoint(m, laneY, 0, cam, vw, vh, ppm, this.point);
       if (p.sx < -16 || p.sx > vw + 16) continue;
       const bob = Math.sin(time * 5 + m * 1.5) * 1.6 + beatPulse * 1.3;
       let col = Math.floor(m) % 2 === 0 ? "#ffffff" : "#2563eb";
@@ -1063,8 +1124,7 @@ export class SwimWorldRenderer {
       else if (Math.abs(m - 25) < 0.6) col = "#ef4444";
 
       ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.roundRect(p.sx - 4, yPx + bob - 3, 8, 6, 2);
+      this.roundRect(ctx, p.sx - 4, yPx + bob - 3, 8, 6, 2);
       ctx.fill();
       ctx.fillStyle = "rgba(255,255,255,0.45)";
       ctx.fillRect(p.sx - 3, yPx + bob - 2, 6, 2);
@@ -1083,15 +1143,14 @@ export class SwimWorldRenderer {
     ctx.fillStyle = "#334155";
     ctx.fillRect(bx + 8, by + 10, 22, 18);
     ctx.fillStyle = "#f8fafc";
-    ctx.beginPath();
-    ctx.roundRect(bx, by, 38, 12, 3);
+    this.roundRect(ctx, bx, by, 38, 12, 3);
     ctx.fill();
     ctx.fillStyle = isStart ? "#dc2626" : "#0284c7";
     ctx.fillRect(bx, by, 38, 4);
     if (isStart) {
       ctx.fillStyle = "#0f172a";
       ctx.fillRect(bx + 12, by + 12, 14, 13);
-      ctx.font = `800 10px "Press Start 2P", monospace`;
+      ctx.font = this.fonts.block;
       ctx.fillStyle = "#fde047";
       ctx.textAlign = "center";
       ctx.fillText("3", bx + 19, by + 22);
@@ -1113,12 +1172,11 @@ export class SwimWorldRenderer {
     ctx.fillStyle = "#334155";
     ctx.fillRect(-10, -2, 20, 12);
     ctx.fillStyle = isYohanLane ? "#fef08a" : "#f8fafc";
-    ctx.beginPath();
-    ctx.roundRect(-14, -10, 28, 10, 3);
+    this.roundRect(ctx, -14, -10, 28, 10, 3);
     ctx.fill();
     ctx.fillStyle = isYohanLane ? "#dc2626" : "#0284c7";
     ctx.fillRect(-14, -10, 28, 3);
-    ctx.font = `800 9px "Chakra Petch", sans-serif`;
+    ctx.font = this.fonts.small;
     ctx.fillStyle = "#0f172a";
     ctx.textAlign = "center";
     ctx.fillText(String(laneNum), 0, -1);
@@ -1135,9 +1193,8 @@ export class SwimWorldRenderer {
     deckY: number,
     time: number
   ): void {
-    const colors = ["#ef4444", "#ffffff", "#2563eb", "#facc15"];
-    for (const fm of [5, POOL_LENGTH_METERS - 5]) {
-      const p = projectPoint(fm, laneY, 0, cam, vw, vh, ppm);
+    for (const fm of FLAG_MARKS) {
+      const p = projectPoint(fm, laneY, 0, cam, vw, vh, ppm, this.point);
       if (p.sx < -80 || p.sx > vw + 80) continue;
       const topY = deckY - 62;
       ctx.strokeStyle = "#cbd5e1";
@@ -1150,7 +1207,7 @@ export class SwimWorldRenderer {
       for (let i = -2; i <= 2; i++) {
         const fx = p.sx + i * 14;
         const flutter = Math.sin(time * 8 + i) * 3;
-        ctx.fillStyle = colors[Math.abs(i) % colors.length];
+        ctx.fillStyle = FLAG_COLORS[Math.abs(i) % FLAG_COLORS.length];
         ctx.beginPath();
         ctx.moveTo(fx - 6, topY + 2);
         ctx.lineTo(fx + 6, topY + 2);
@@ -1170,8 +1227,7 @@ export class SwimWorldRenderer {
     ppm: number,
     time: number
   ): void {
-    const colors = ["#ef4444", "#ffffff", "#2563eb", "#facc15"];
-    for (const fm of [5, POOL_LENGTH_METERS - 5]) {
+    for (const fm of FLAG_MARKS) {
       const a = projectPoint(fm, 0, 1.8, cam, vw, vh, ppm);
       const b = projectPoint(fm, poolWidth, 1.8, cam, vw, vh, ppm);
       if (Math.max(a.sx, b.sx) < -40 || Math.min(a.sx, b.sx) > vw + 40) continue;
@@ -1189,7 +1245,7 @@ export class SwimWorldRenderer {
         const fx = a.sx + (b.sx - a.sx) * t;
         const fy = a.sy + (b.sy - a.sy) * t;
         const fl = Math.sin(time * 9 + i) * 2;
-        ctx.fillStyle = colors[i % colors.length];
+        ctx.fillStyle = FLAG_COLORS[i % FLAG_COLORS.length];
         ctx.beginPath();
         ctx.moveTo(fx - 5, fy);
         ctx.lineTo(fx + 5, fy);
@@ -1209,11 +1265,13 @@ export class SwimWorldRenderer {
     cy: number,
     scale: number,
     time: number,
-    isIso: boolean
+    isIso: boolean,
+    faded = false
   ): void {
     const { kit, phase, stroke, strokeAnimPhase, direction, boostActiveTimer, cavitationTimer } = sw;
 
     ctx.save();
+    if (faded) ctx.globalAlpha = 0.38;
     ctx.translate(cx, cy);
     ctx.scale(direction === -1 ? -scale : scale, scale);
 
@@ -1602,7 +1660,7 @@ export class SwimWorldRenderer {
 
     ctx.scale(ghost.dir === -1 ? -1 : 1, 1);
     ctx.globalAlpha = 0.85;
-    ctx.font = `800 9px "Chakra Petch", sans-serif`;
+    ctx.font = this.fonts.small;
     ctx.fillStyle = "#67e8f9";
     ctx.textAlign = "center";
     ctx.fillText("PB GHOST", 0, -16);
@@ -1654,8 +1712,7 @@ export class SwimWorldRenderer {
     ctx.fillStyle = "#f43f5e";
     ctx.strokeStyle = "#0f172a";
     ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.roundRect(-10, -34, 20, 18, 5);
+    this.roundRect(ctx, -10, -34, 20, 18, 5);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = "#facc15";
@@ -1723,7 +1780,7 @@ export class SwimWorldRenderer {
     }
 
     // Crisp "♥ MOM TESSA" badge right below her sneakers
-    ctx.font = `800 9px "Chakra Petch", sans-serif`;
+    ctx.font = this.fonts.small;
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
     this.roundRect(ctx, -32, hop + 4, 64, 15, 4);
@@ -1769,10 +1826,11 @@ export class SwimWorldRenderer {
     vh: number,
     ppm: number
   ): void {
+    if (!particles.length) return;
+    ctx.save();
     for (const p of particles) {
-      const pt = projectPoint(p.x, p.y, p.z, cam, vw, vh, ppm);
+      const pt = projectPoint(p.x, p.y, p.z, cam, vw, vh, ppm, this.point);
       if (pt.sx < -20 || pt.sx > vw + 20 || pt.sy < -20 || pt.sy > vh + 20) continue;
-      ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
       if (p.kind === "ring") {
         ctx.strokeStyle = p.color;
@@ -1804,8 +1862,8 @@ export class SwimWorldRenderer {
         ctx.arc(pt.sx, pt.sy, Math.max(1.5, p.size * pt.scale), 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   private drawTurnBullseye(
@@ -1838,7 +1896,7 @@ export class SwimWorldRenderer {
     ctx.strokeStyle = inSweet ? "#4ade80" : "#facc15";
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.font = `800 11px "Chakra Petch", sans-serif`;
+    ctx.font = this.fonts.label;
     ctx.fillStyle = inSweet ? "#4ade80" : "#fde047";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1880,6 +1938,7 @@ export class SwimWorldRenderer {
     r: number
   ): void {
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
   }
 }

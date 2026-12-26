@@ -19,3 +19,16 @@ A 16-bit pixel-art competitive swimming World Tour game built with **Next.js 15 
 npm install
 npm run dev
 ```
+
+## Verification
+
+Use Node 22 and run `npm ci`, `npm test`, `npm run typecheck`, then `npm run build`.
+Tests compile into the ignored `.test-build/` directory and use Node's test runner.
+They exercise the fixed-step engine and simulate browser APIs without a live server.
+
+## Race results
+
+The clock, medals, records and personal bests use the nearest hundredth of a second.
+Equal times share a place (1, 1, 3). Lane number orders tied rows.
+Once the last human swimmer finishes, the clock and field freeze together.
+The podium marks projected times for unfinished rivals with **Est.**
