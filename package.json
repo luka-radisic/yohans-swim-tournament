@@ -6,7 +6,9 @@
     "dev": "next dev -H 0.0.0.0 -p 3090",
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3090",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "tsc -p tests/tsconfig.json && node --test .test-build/tests/*.test.js",
+    "typecheck": "tsc --noEmit --noUnusedLocals --noUnusedParameters"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",

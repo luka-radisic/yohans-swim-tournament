@@ -4,7 +4,6 @@ export type VoiceId =
   | "tessa-go"
   | "tessa-wings"
   | "tessa-bawi"
-  | "tessa-dive"
   | "tessa-champ"
   | "tessa-proud"
   | "tessa-spam"
@@ -13,10 +12,8 @@ export type VoiceId =
   | "tessa-false"
   | "ref-marks"
   | "ref-start"
-  | "ref-turn"
   | "ref-final"
   | "ref-gold"
-  | "ref-record"
   | "ref-splash"
   | "ref-breakout"
   | "ref-photo";
@@ -67,7 +64,13 @@ class SwimAudioEngine {
         this.playMusicBuffer(this.musicMode);
       }
     }
-    if (opts.voicesEnabled !== undefined) this.voicesEnabled = opts.voicesEnabled;
+    if (opts.voicesEnabled !== undefined) {
+      this.voicesEnabled = opts.voicesEnabled;
+      if (!this.voicesEnabled) {
+        for (const voice of this.voiceCache.values()) voice.pause();
+        this.currentVoice = null;
+      }
+    }
   }
 
   public unlock(): void {
@@ -78,7 +81,12 @@ class SwimAudioEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext })
           .webkitAudioContext;
       if (!AC) return;
-      this.ctx = new AC();
+      try {
+        this.ctx = new AC();
+      } catch {
+        // A browser may deny audio even after a user gesture.
+        return;
+      }
 
       this.musicFilter = this.ctx.createBiquadFilter();
       this.musicFilter.type = "lowpass";
@@ -100,17 +108,10 @@ class SwimAudioEngine {
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
-
-      // Preload studio OST tracks right away
-      this.preloadMusic();
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
-  }
-
-  public getAudioTime(): number {
-    return this.ctx ? this.ctx.currentTime : performance.now() / 1000;
   }
 
   private async loadTrack(mode: Exclude<MusicMode, "none">): Promise<AudioBuffer | null> {
@@ -131,12 +132,6 @@ class SwimAudioEngine {
     } finally {
       this.loadingBuffers.delete(url);
     }
-  }
-
-  public preloadMusic(): void {
-    (["menu", "race", "final_lap", "victory"] as const).forEach((m) => {
-      void this.loadTrack(m);
-    });
   }
 
   public setUnderwater(underwater: boolean): void {
@@ -221,46 +216,18 @@ class SwimAudioEngine {
 
   // ==================== VOICES ====================
 
-  public preloadVoices(): void {
-    if (typeof window === "undefined") return;
-    const ids: VoiceId[] = [
-      "ref-marks",
-      "ref-start",
-      "ref-turn",
-      "ref-final",
-      "ref-gold",
-      "ref-splash",
-      "ref-breakout",
-      "ref-photo",
-      "tessa-go",
-      "tessa-wings",
-      "tessa-bawi",
-      "tessa-dive",
-      "tessa-champ",
-      "tessa-proud",
-      "tessa-spam",
-      "tessa-flow",
-      "tessa-turn",
-      "tessa-false",
-    ];
-    for (const id of ids) {
-      if (!this.voiceCache.has(id)) {
-        const a = new Audio(`/audio/voices/${id}.mp3`);
-        a.preload = "auto";
-        this.voiceCache.set(id, a);
-      }
-    }
-  }
-
   public playVoice(id: VoiceId, priority = false): void {
-    if (!this.voicesEnabled || typeof window === "undefined") return;
+    if (!this.voicesEnabled || typeof Audio === "undefined") return;
     const now = performance.now();
     if (!priority && now - this.lastVoiceTime < 2300) return;
 
     let audio = this.voiceCache.get(id);
     if (!audio) {
-      audio = new Audio(`/audio/voices/${id}.mp3`);
-      audio.preload = "auto";
+      try {
+        audio = new Audio(`/audio/voices/${id}.mp3`);
+      } catch {
+        return;
+      }
       this.voiceCache.set(id, audio);
     }
     if (priority && this.currentVoice && !this.currentVoice.paused) {

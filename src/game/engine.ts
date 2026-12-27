@@ -9,7 +9,9 @@ import {
   TESSA_CHEERS,
   YOHAN_LANE_INDEX,
   loadGhostReplay,
+  toHundredths,
 } from "./data";
+import { buildStandings, scoreRace, updateRanks } from "./results";
 import { CameraState, SwimWorldRenderer } from "./renderer";
 import {
   CameraMode,
@@ -27,12 +29,17 @@ import {
   RaceHudSnapshot,
   RaceResult,
   RhythmNotePreview,
-  StrokeType,
   SwimmerState,
   TessaState,
   UpgradeLevels,
   VenueConfig,
 } from "./types";
+
+const KICK_PERIOD = 1 / 2.3;
+
+function distanceFromWall(s: SwimmerState): number {
+  return s.direction === 1 ? s.xMeters : POOL_LENGTH_METERS - s.xMeters;
+}
 
 export interface RaceEngineConfig {
   venue: VenueConfig;
@@ -51,13 +58,16 @@ export interface RaceEngineConfig {
 
 export class SwimRaceEngine {
   private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private contextLost = false;
   private renderer: SwimWorldRenderer;
 
   private config: RaceEngineConfig;
   private event: EventConfig;
   private effectiveUpgrades: UpgradeLevels;
 
+  private running = false;
+  private loop: FrameRequestCallback | null = null;
   private rafId: number | null = null;
   private lastFrameTs = 0;
   private accumulator = 0;
@@ -65,6 +75,9 @@ export class SwimRaceEngine {
 
   private animTime = 0;
   private raceElapsed = 0;
+  private elapsedError = 0;
+  private beatBaseElapsed = 0;
+  private beatBasePhase = 0;
   private bpm: number;
   private beatPeriodSec: number;
   private timeScale = 1.0;
@@ -80,6 +93,7 @@ export class SwimRaceEngine {
   private swimmers: SwimmerState[] = [];
   private tessa: TessaState;
   private particles: Particle3D[] = [];
+  private recycledParticles: Particle3D[] = [];
   private callouts: FloatingCallout[] = [];
 
   private camMode: CameraMode;
@@ -99,13 +113,14 @@ export class SwimRaceEngine {
   // PB Ghost recording & playback (20 Hz!)
   private pbGhost: GhostFrame[] | null = null;
   private recordedGhost: GhostFrame[] = [];
-  private ghostSampleTimer = 0;
 
   constructor(canvas: HTMLCanvasElement, config: RaceEngineConfig) {
     this.canvas = canvas;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("2D context unavailable");
-    this.ctx = ctx;
+    try {
+      this.ctx = canvas.getContext("2d");
+    } catch {
+      // Privacy settings may block Canvas. HUD and controls still work.
+    }
     this.renderer = new SwimWorldRenderer();
     this.renderer.preloadVenueImage(config.venue);
 
@@ -137,13 +152,9 @@ export class SwimRaceEngine {
     this.tessa = {
       xMeters: 2.2,
       mood: "ready",
-      animTimer: 0,
-      signText: config.venue.tessaQuote,
-      signTimer: 3.5,
       popupText: config.venue.tessaQuote,
       popupTimer: 3.2,
       popupTone: "hype",
-      megaphoneWaveTimer: 0,
     };
 
     this.initSwimmers();
@@ -201,7 +212,7 @@ export class SwimRaceEngine {
       maxOxygen: isPlayer ? maxO2 : 100,
       underwaterDistance: 0,
       dolphinKickPhase: 0,
-      dolphinKickSlotConsumed: -1,
+      dolphinKickConsumed: false,
       dolphinKickCount: 0,
       bestUnderwaterGlide: 0,
       inBreakoutGate: false,
@@ -234,7 +245,6 @@ export class SwimRaceEngine {
       perfectHits: 0,
       greatHits: 0,
       goodHits: 0,
-      missHits: 0,
       totalHits: 0,
       turnWindowOpen: false,
       turnTriggered: false,
@@ -245,9 +255,12 @@ export class SwimRaceEngine {
       boostActiveTimer: 0,
       boostCount: 0,
       wake: [],
+      wakeOriginX: 0,
+      wakeCavitation: false,
+      wakeGold: false,
       wakeSampleTimer: 0,
       finishTime: null,
-      rank: lane + 1,
+      rank: 1,
       aiReactionDelay: 0.14 + (Math.random() * 0.18) / Math.max(0.7, speedBias),
       aiTargetUnderwater:
         archetype === "submarine"
@@ -264,7 +277,8 @@ export class SwimRaceEngine {
       makeSwimmer("p1", "Yohan D.", true, 0, YOHAN_LANE_INDEX, p1Kit)
     );
 
-    const otherLanes = [0, 1, 3, 4, 5];
+    const otherLanes = Array.from({ length: NUM_LANES }, (_, lane) => lane)
+      .filter((lane) => lane !== YOHAN_LANE_INDEX);
     let laneCursor = 0;
 
     if (this.config.mode === "versus") {
@@ -276,8 +290,9 @@ export class SwimRaceEngine {
 
     // Fill all remaining 6 Olympic lanes with diverse rival archetypes!
     const offset = (this.config.venue.stage - 1) % RIVALS.length;
+    const firstRival = laneCursor;
     while (laneCursor < otherLanes.length) {
-      const r = RIVALS[(offset + laneCursor) % RIVALS.length];
+      const r = RIVALS[(offset + laneCursor - firstRival) % RIVALS.length];
       const rKit: KitConfig = {
         id: "club125",
         name: r.name,
@@ -286,7 +301,6 @@ export class SwimRaceEngine {
         portraitSrc: "/art/hero-yohan.jpg",
         capColor: r.capColor,
         capStripe: "#ffffff",
-        capText: r.country,
         goggleColor: r.goggleColor,
         goggleRim: "#0f172a",
         suitPrimary: r.suitColor,
@@ -312,37 +326,64 @@ export class SwimRaceEngine {
   }
 
   public start(): void {
-    if (this.rafId !== null) return;
+    if (this.running || this.finishEmitted) return;
+    this.running = true;
+    if (!this.paused) this.scheduleFrames();
+  }
+
+  private scheduleFrames(): void {
     this.lastFrameTs = performance.now();
     const loop = (ts: number) => {
-      const rawDt = Math.min(0.05, Math.max(0, (ts - this.lastFrameTs) / 1000));
-      this.lastFrameTs = ts;
-
-      if (!this.paused) {
-        this.accumulator += rawDt;
-        while (this.accumulator >= this.fixedDt) {
-          this.step(this.fixedDt);
-          this.accumulator -= this.fixedDt;
-        }
+      // A cancelled frame may already be queued when the race resumes.
+      if (this.loop !== loop) return;
+      if (ts < this.lastFrameTs) {
+        this.lastFrameTs = Math.min(this.lastFrameTs, performance.now());
+      } else if (Number.isFinite(ts) && ts <= Number.MAX_SAFE_INTEGER) {
+        this.accumulator += Math.min(0.05, (ts - this.lastFrameTs) / 1000);
+        this.lastFrameTs = ts;
       }
-
+      while (this.accumulator >= this.fixedDt) {
+        this.accumulator -= this.fixedDt;
+        this.step(this.fixedDt);
+        if (this.loop !== loop || this.finishEmitted) return;
+      }
       this.render();
       this.rafId = window.requestAnimationFrame(loop);
     };
+    this.loop = loop;
     this.rafId = window.requestAnimationFrame(loop);
   }
 
+  private cancelFrames(): void {
+    this.loop = null;
+    if (this.rafId !== null) window.cancelAnimationFrame(this.rafId);
+    this.rafId = null;
+    this.accumulator = 0;
+  }
+
   public stop(): void {
-    if (this.rafId !== null) {
-      window.cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.running = false;
+    this.cancelFrames();
     audioEngine.setUnderwater(false);
     audioEngine.setPhotoFinishSlowMo(false);
   }
 
-  public setPaused(p: boolean): void {
-    this.paused = p;
+  public setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      this.cancelFrames();
+      for (const s of this.swimmers) {
+        if (!s.isPlayer) continue;
+        s.holdingLeft = s.holdingRight = s.holdingDive = false;
+        if (s.phase === "block_charge") {
+          s.isCharging = false;
+          s.phase = "block_ready";
+        }
+      }
+    } else if (this.running && !this.finishEmitted) {
+      this.scheduleFrames();
+    }
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -358,6 +399,23 @@ export class SwimRaceEngine {
   }
 
   // ==================== PLAYER INPUT (DDR PRECISION + ANTI-SPAM!) ====================
+
+  // Decide from the current simulation tick. The HUD may be five ticks behind.
+  public handleSpaceDown(): boolean {
+    const s = this.swimmers[0];
+    if (this.paused || s.phase === "finished") return false;
+    if (s.phase === "underwater") {
+      this.triggerManualBreakout(0);
+      return false;
+    }
+    if (s.phase === "swimming" && !s.turnWindowOpen && s.cheerMeter >= 100 &&
+        s.boostActiveTimer <= 0 && s.stroke !== "butterfly" && s.stroke !== "breaststroke") {
+      this.triggerTessaBoost(0);
+      return false;
+    }
+    this.handleInputDown(0, "BOTH");
+    return true;
+  }
 
   public handleInputDown(playerIndex: 0 | 1, side: "L" | "R" | "BOTH"): void {
     if (this.paused) return;
@@ -394,7 +452,7 @@ export class SwimRaceEngine {
     if (s.phase === "underwater") {
       s.holdingDive = true;
       if (side === "BOTH" && s.inBreakoutGate) {
-        this.triggerSurfaceBreakout(s, false, true);
+        this.triggerSurfaceBreakout(s, true);
         return;
       }
       this.evaluateUnderwaterKick(s);
@@ -455,7 +513,7 @@ export class SwimRaceEngine {
     if (this.paused) return;
     const s = this.swimmers.find((sw) => sw.playerIndex === playerIndex);
     if (!s || s.phase !== "underwater") return;
-    this.triggerSurfaceBreakout(s, false, s.inBreakoutGate);
+    this.triggerSurfaceBreakout(s, s.inBreakoutGate);
   }
 
   public triggerTessaBoost(playerIndex: 0 | 1): void {
@@ -478,7 +536,6 @@ export class SwimRaceEngine {
     if (playerIndex === 0) {
       audioEngine.playVoice(boostVoices[(s.boostCount - 1) % boostVoices.length], true);
       this.tessa.mood = "super_cheer";
-      this.tessa.megaphoneWaveTimer = duration;
       this.setTessaPopup(
         s.stroke === "butterfly" ? "WINGS OF SPEED!! FLY YOHAN!!" : "MOM TESSA SUPER-BOOST!! GO ANAK!!",
         "gold"
@@ -520,7 +577,7 @@ export class SwimRaceEngine {
       launchV += 0.95;
       airDist += 0.55;
       s.jumpLabel = "PERFECT POP!";
-      s.combo += 3;
+      this.addCombo(s, 3);
       s.cheerMeter = Math.min(100, s.cheerMeter + 24);
       this.hitStopTimer = 0.028;
       this.zoomPulse = 0.07;
@@ -540,7 +597,7 @@ export class SwimRaceEngine {
     } else if (reaction <= greatTol) {
       launchV += 0.45;
       s.jumpLabel = isShortKnife ? "SHORT KNIFE" : "LONG WHIP";
-      s.combo += 1;
+      this.addCombo(s, 1);
       s.cheerMeter = Math.min(100, s.cheerMeter + 14);
       this.spawnCallout(
         s,
@@ -561,34 +618,37 @@ export class SwimRaceEngine {
     s.holdingDive = true;
   }
 
+  private addCombo(s: SwimmerState, amount: number): void {
+    s.combo += amount;
+    s.maxCombo = Math.max(s.maxCombo, s.combo);
+  }
+
   private evaluateUnderwaterKick(s: SwimmerState): void {
     // Anti-spam check underwater too!
-    const kickPeriod = 0.43; // ~140 BPM underwater dolphin kicks
-    const slot = Math.floor(s.underwaterDistance / 2.2);
     const timeSinceLast = this.raceElapsed - s.lastInputTimeSec;
     s.lastInputTimeSec = this.raceElapsed;
 
-    if (s.lockoutTimer > 0 || timeSinceLast < kickPeriod * 0.52 || slot === s.dolphinKickSlotConsumed) {
+    // Distance to pulsing underwater kick beat (0.5 center)
+    const dist = Math.abs(s.dolphinKickPhase - 0.5);
+    const perfectTol = this.config.difficulty === "arcade" ? 0.26 : 0.19;
+    const minKickGap = KICK_PERIOD * Math.min(0.52, 1 - 2 * perfectTol);
+    if (s.lockoutTimer > 0 || s.dolphinKickConsumed || (dist > perfectTol && timeSinceLast < minKickGap)) {
       // Mashing underwater breaks streamline!
       this.applyCavitationStall(s, "MASH_CAVITATION", 0, "UNDERWATER MASH! STREAMLINE BROKEN!");
       return;
     }
 
-    // Distance to pulsing underwater kick beat (0.5 center)
-    const dist = Math.abs(s.dolphinKickPhase - 0.5);
-    const perfectTol = this.config.difficulty === "arcade" ? 0.26 : 0.19;
-    s.dolphinKickSlotConsumed = slot;
+    s.dolphinKickConsumed = true;
     s.dolphinKickCount += 1;
 
     if (dist <= perfectTol || s.dolphinKickCount === 1) {
       s.vx = Math.min(4.2, Math.max(2.65, s.vx + 0.52));
-      s.combo += 1;
-      s.maxCombo = Math.max(s.maxCombo, s.combo);
+      this.addCombo(s, 1);
       s.cheerMeter = Math.min(100, s.cheerMeter + 7);
       s.oxygen = Math.max(0, s.oxygen - 7);
       audioEngine.playDolphinKick(true, s.combo);
       this.spawnParticles(s, 10, "#7dd3fc", "bubble");
-      this.spawnCallout(s, "DOLPHIN KICK! ★", `${s.underwaterDistance.toFixed(1)}m / 15m`, "#38bdf8", "rgba(12, 74, 110, 0.9)", 0.95);
+      this.spawnCallout(s, "DOLPHIN KICK! ★", `${distanceFromWall(s).toFixed(1)}m / 15m`, "#38bdf8", "rgba(12, 74, 110, 0.9)", 0.95);
     } else {
       s.vx = Math.min(3.6, s.vx + 0.25);
       s.oxygen = Math.max(0, s.oxygen - 11);
@@ -597,41 +657,44 @@ export class SwimRaceEngine {
     }
   }
 
-  private triggerSurfaceBreakout(
-    s: SwimmerState,
-    forcedOverLimit: boolean,
-    inGoldGate: boolean
-  ): void {
+  private triggerSurfaceBreakout(s: SwimmerState, inGoldGate: boolean): void {
     if (s.phase !== "underwater") return;
+    // A kick can spend the last oxygen between physics ticks, immediately
+    // before a manual breakout. Judge every surface request at the same point.
+    const overLimit = distanceFromWall(s) > 15;
     s.phase = "swimming";
     s.zMeters = 0;
     s.holdingDive = false;
     s.inBreakoutGate = false;
     s.bestUnderwaterGlide = Math.max(s.bestUnderwaterGlide, s.underwaterDistance);
     s.lastConsumedBeat = s.beatIndex;
+    s.lastInputTimeSec = -10;
 
     if (s.playerIndex === 0) audioEngine.setUnderwater(false);
     if (s.isPlayer) audioEngine.playDiveSplash(false);
 
-    const glide = s.underwaterDistance;
-    if (forcedOverLimit) {
-      // Crossed 15.0m FINA underwater limit!
+    if (s.isPlayer && (overLimit || s.oxygen <= 0)) {
+      // Crossed 15.0m FINA underwater limit or ran out of oxygen!
       s.vx = Math.max(1.7, s.vx * 0.68);
       s.combo = 0;
       s.cavitationCount += 1;
-      if (s.isPlayer) {
-        audioEngine.playCavitationStall();
-        this.spawnCallout(s, "15m LIMIT PENALTY!", "Surface BEFORE the red 15m line!", "#fb7185", "rgba(136,19,55,0.92)", 1.08);
-      }
-    } else if (inGoldGate || (glide >= 11.5 && glide <= 15.0)) {
+      audioEngine.playCavitationStall();
+      this.spawnCallout(
+        s,
+        overLimit ? "15m LIMIT PENALTY!" : "OUT OF O2!",
+        overLimit ? "Surface BEFORE the red 15m line!" : "Surface earlier for fresh air!",
+        "#fb7185",
+        "rgba(136,19,55,0.92)",
+        1.08
+      );
+    } else if (inGoldGate) {
       s.vx = Math.min(3.55, s.vx + 0.55);
-      s.combo += 3;
-      s.maxCombo = Math.max(s.maxCombo, s.combo);
+      this.addCombo(s, 3);
       s.cheerMeter = Math.min(100, s.cheerMeter + 20);
       this.hitStopTimer = 0.024;
       this.zoomPulse = 0.05;
       if (s.isPlayer) {
-        this.spawnCallout(s, `HYDRO-LAUNCH! (${glide.toFixed(1)}m)`, "PERFECT 15m BREAKOUT!", "#fde047", "rgba(20, 83, 45, 0.94)", 1.15);
+        this.spawnCallout(s, `HYDRO-LAUNCH! (${distanceFromWall(s).toFixed(1)}m)`, "PERFECT 15m BREAKOUT!", "#fde047", "rgba(20, 83, 45, 0.94)", 1.15);
         if (s.playerIndex === 0 && s.lap === 0) {
           audioEngine.playVoice("ref-breakout");
         }
@@ -639,7 +702,7 @@ export class SwimRaceEngine {
     } else {
       s.vx = Math.max(2.35, s.vx + 0.15);
       if (s.isPlayer) {
-        this.spawnCallout(s, `SHORT DIVE (${glide.toFixed(1)}m)`, "Fresh O2 saved!", "#38bdf8", "rgba(15, 23, 42, 0.9)", 0.95);
+        this.spawnCallout(s, `SHORT DIVE (${distanceFromWall(s).toFixed(1)}m)`, "Fresh O2 saved!", "#38bdf8", "rgba(15, 23, 42, 0.9)", 0.95);
       }
     }
     this.spawnParticles(s, 18, "#ffffff", "splash");
@@ -779,8 +842,7 @@ export class SwimRaceEngine {
 
     if (tier === "PERFECT") {
       s.perfectHits += 1;
-      s.combo += 1;
-      s.maxCombo = Math.max(s.maxCombo, s.combo);
+      this.addCombo(s, 1);
       const targetV = (2.74 + flowBonus + suitSpeedBonus) * boostMult * lacticMult;
       s.vx = Math.min(targetV + 0.14, Math.max(s.vx + 0.46, targetV));
       s.strokeSurge = 1.0;
@@ -821,8 +883,7 @@ export class SwimRaceEngine {
       }
     } else if (tier === "GREAT") {
       s.greatHits += 1;
-      s.combo += 1;
-      s.maxCombo = Math.max(s.maxCombo, s.combo);
+      this.addCombo(s, 1);
       const targetV = (2.44 + flowBonus * 0.72 + suitSpeedBonus) * boostMult * lacticMult;
       s.vx = Math.min(targetV + 0.1, Math.max(s.vx + 0.28, targetV));
       s.strokeSurge = 0.7;
@@ -852,7 +913,6 @@ export class SwimRaceEngine {
     deltaMs: number,
     message: string
   ): void {
-    s.missHits += 1;
     s.cavitationCount += 1;
     s.combo = 0;
     s.cavitationHeat = Math.min(3, s.cavitationHeat + 1);
@@ -891,8 +951,7 @@ export class SwimRaceEngine {
     if (perfect) {
       s.turnQuality = "PERFECT";
       s.perfectTurns += 1;
-      s.combo += 3;
-      s.maxCombo = Math.max(s.maxCombo, s.combo);
+      this.addCombo(s, 3);
       s.cheerMeter = Math.min(100, s.cheerMeter + 22);
       if (s.isPlayer) {
         audioEngine.playFlipTurn(true);
@@ -907,7 +966,7 @@ export class SwimRaceEngine {
       }
     } else if (great) {
       s.turnQuality = "GREAT";
-      s.combo += 1;
+      this.addCombo(s, 1);
       s.cheerMeter = Math.min(100, s.cheerMeter + 12);
       if (s.isPlayer) {
         audioEngine.playFlipTurn(false);
@@ -927,6 +986,13 @@ export class SwimRaceEngine {
   }
 
   // ==================== FIXED-TIMESTEP 120 Hz SIMULATION ====================
+
+  private hasCloseRival(p1: SwimmerState): boolean {
+    for (const sw of this.swimmers) {
+      if (sw !== p1 && Math.abs(sw.totalDistanceMeters - p1.totalDistanceMeters) <= 1.35) return true;
+    }
+    return false;
+  }
 
   private step(dt: number): void {
     this.animTime += dt;
@@ -961,10 +1027,18 @@ export class SwimRaceEngine {
         this.countdownStage = "go";
         this.raceState = "racing";
         this.raceElapsed = 0;
+        this.elapsedError = 0;
+        this.beatBaseElapsed = 0;
+        this.beatBasePhase = 0;
         audioEngine.playStartHorn();
       }
     } else if (this.raceState === "racing" || this.raceState === "photo_finish") {
-      this.raceElapsed += simDt;
+      // Compensated summation keeps 120 Hz ticks on half-hundredth boundaries
+      // without rounding individual steps or quantizing photo-finish slow motion.
+      const increment = simDt - this.elapsedError;
+      const nextElapsed = this.raceElapsed + increment;
+      this.elapsedError = (nextElapsed - this.raceElapsed) - increment;
+      this.raceElapsed = nextElapsed;
     } else if (this.raceState === "finished") {
       this.finishHoldTimer += dt;
       if (this.finishHoldTimer >= 1.5 && !this.finishEmitted) {
@@ -973,9 +1047,10 @@ export class SwimRaceEngine {
       }
     }
 
-    // Update all 6 swimmers
-    for (const s of this.swimmers) {
-      this.updateSwimmer(s, simDt);
+    // Freeze the field with the clock during the podium delay.
+    if (this.raceState !== "finished") {
+      for (const s of this.swimmers) this.updateSwimmer(s, simDt);
+      if (this.raceState !== "countdown") updateRanks(this.swimmers);
     }
 
     // Live Photo-Finish Slow-Mo Check!
@@ -986,12 +1061,7 @@ export class SwimRaceEngine {
       p1.lap === p1.totalLaps - 1
     ) {
       const remP1 = this.event.distanceMeters - p1.totalDistanceMeters;
-      const closestRivalGap = Math.min(
-        ...this.swimmers
-          .filter((sw) => sw !== p1)
-          .map((sw) => Math.abs(sw.totalDistanceMeters - p1.totalDistanceMeters))
-      );
-      if (remP1 <= 2.6 && remP1 > 0.15 && closestRivalGap <= 1.35) {
+      if (remP1 <= 2.6 && remP1 > 0.15 && this.hasCloseRival(p1)) {
         this.photoFinishTriggered = true;
         this.raceState = "photo_finish";
         audioEngine.setPhotoFinishSlowMo(true);
@@ -1008,33 +1078,19 @@ export class SwimRaceEngine {
     // Record PB Ghost at 20 Hz!
     if (
       (this.raceState === "racing" || this.raceState === "photo_finish") &&
-      p1.phase !== "finished"
+      p1.phase !== "finished" &&
+      this.raceElapsed * 20 >= this.recordedGhost.length + 1
     ) {
-      this.ghostSampleTimer += simDt;
-      if (this.ghostSampleTimer >= 0.05) {
-        this.ghostSampleTimer = 0;
-        this.recordedGhost.push({
-          t: Number(this.raceElapsed.toFixed(3)),
-          x: Number(p1.xMeters.toFixed(2)),
-          z: Number(p1.zMeters.toFixed(2)),
-          d: Number(p1.totalDistanceMeters.toFixed(2)),
-          dir: p1.direction,
-          phase: p1.phase,
-          stroke: p1.stroke,
-        });
-      }
+      this.recordedGhost.push({
+        t: Math.round(this.raceElapsed * 1000) / 1000,
+        x: Math.round(p1.xMeters * 100) / 100,
+        z: Math.round(p1.zMeters * 100) / 100,
+        d: Math.round(p1.totalDistanceMeters * 100) / 100,
+        dir: p1.direction,
+        phase: p1.phase,
+        stroke: p1.stroke,
+      });
     }
-
-    // Live Rankings
-    const sorted = [...this.swimmers].sort((a, b) => {
-      if (a.finishTime !== null && b.finishTime !== null) return a.finishTime - b.finishTime;
-      if (a.finishTime !== null) return -1;
-      if (b.finishTime !== null) return 1;
-      return b.totalDistanceMeters - a.totalDistanceMeters;
-    });
-    sorted.forEach((sw, idx) => {
-      sw.rank = idx + 1;
-    });
 
     this.updateMomTessa(dt);
     this.updateCamera(dt);
@@ -1043,6 +1099,10 @@ export class SwimRaceEngine {
     // Check Finish
     const p2 = this.config.mode === "versus" ? this.swimmers[1] : null;
     const playersDone = p1.phase === "finished" && (!p2 || p2.phase === "finished");
+    if (this.raceState === "photo_finish" && p1.phase === "finished" && !playersDone) {
+      this.raceState = "racing";
+      audioEngine.setPhotoFinishSlowMo(false);
+    }
     if ((this.raceState === "racing" || this.raceState === "photo_finish") && playersDone) {
       this.raceState = "finished";
       this.timeScale = 1.0;
@@ -1065,9 +1125,10 @@ export class SwimRaceEngine {
       this.spawnConfetti();
     }
 
-    // Emit HUD at ~24 Hz for silky DDR note highway!
+    // Publish the final time immediately and only once during the podium delay.
+    if (this.finishHoldTimer > 0) return;
     this.hudEmitTimer += dt;
-    if (this.hudEmitTimer >= 0.04 && this.config.onHudUpdate) {
+    if ((this.raceState === "finished" || this.hudEmitTimer >= 0.04) && this.config.onHudUpdate) {
       this.hudEmitTimer = 0;
       this.config.onHudUpdate(this.buildHudSnapshot());
     }
@@ -1084,7 +1145,7 @@ export class SwimRaceEngine {
     }
 
     // Master Beat Clock progression!
-    const exactBeat = this.raceElapsed / this.beatPeriodSec;
+    const exactBeat = this.beatBasePhase + (this.raceElapsed - this.beatBaseElapsed) / this.beatPeriodSec;
     const prevBeatIdx = s.beatIndex;
     s.beatIndex = Math.floor(exactBeat);
     s.beatFrac = exactBeat - s.beatIndex;
@@ -1099,32 +1160,22 @@ export class SwimRaceEngine {
     ) {
       s.strokeCycleStep = 0;
       s.expectedSide = "BOTH";
-      s.combo += 1;
+      this.addCombo(s, 1);
       s.cheerMeter = Math.min(100, s.cheerMeter + 6);
       this.spawnCallout(s, "CLEAN GLIDE! ★", "Zero drag!", "#38bdf8", "rgba(12,74,110,0.88)", 0.85);
     }
 
     // Sample Kelvin V-Wake Ribbon!
     if (s.phase === "swimming" || s.phase === "underwater") {
+      // Widths use the pre-movement position and freeze during turns and finishes.
+      s.wakeOriginX = s.xMeters;
       s.wakeSampleTimer += dt;
       if (s.wakeSampleTimer >= 0.05) {
         s.wakeSampleTimer = 0;
-        s.wake.push({
-          x: s.xMeters,
-          y: s.laneY,
-          age: 0,
-          width: 0.28,
-          intensity: 1,
-          cavitation: s.cavitationTimer > 0,
-          gold: s.boostActiveTimer > 0 || s.combo >= 8,
-        });
-        if (s.wake.length > 26) s.wake.shift();
-      }
-      for (const n of s.wake) {
-        n.age += dt;
-        const dist = Math.abs(s.xMeters - n.x);
-        // Analytic 19.47° Kelvin wake half-angle!
-        n.width = Math.min(1.08, 0.28 + dist * 0.3536);
+        if (s.wake.length === 26) s.wake.shift();
+        s.wake.push(s.xMeters);
+        s.wakeCavitation = s.cavitationTimer > 0;
+        s.wakeGold = s.boostActiveTimer > 0 || s.combo >= 8;
       }
     }
 
@@ -1168,7 +1219,7 @@ export class SwimRaceEngine {
         s.zMeters = entryDepth;
         s.underwaterDistance = 0;
         s.dolphinKickPhase = 0;
-        s.dolphinKickSlotConsumed = -1;
+        s.dolphinKickConsumed = false;
         s.dolphinKickCount = 0;
         if (s.playerIndex === 0) audioEngine.setUnderwater(true);
         if (s.isPlayer) audioEngine.playDiveSplash(true);
@@ -1189,15 +1240,18 @@ export class SwimRaceEngine {
       const stepM = s.vx * dt;
       s.xMeters += s.direction * stepM;
       s.underwaterDistance += stepM;
-      s.totalDistanceMeters =
-        s.lap * POOL_LENGTH_METERS +
-        (s.direction === 1 ? s.xMeters : POOL_LENGTH_METERS - s.xMeters);
+      const distFromWall = distanceFromWall(s);
+      s.totalDistanceMeters = s.lap * POOL_LENGTH_METERS + distFromWall;
 
-      s.dolphinKickPhase = (s.dolphinKickPhase + dt * 2.3) % 1;
+      // Judge the same cycle shown on the strip regardless of swimmer speed.
+      s.dolphinKickPhase += dt / KICK_PERIOD;
+      if (s.dolphinKickPhase >= 1) {
+        s.dolphinKickPhase -= 1;
+        s.dolphinKickConsumed = false;
+      }
       const o2Drain = 17.5 / (1 + (this.effectiveUpgrades.lungs - 1) * 0.12);
       s.oxygen = Math.max(0, s.oxygen - dt * o2Drain);
 
-      const distFromWall = s.direction === 1 ? s.xMeters : POOL_LENGTH_METERS - s.xMeters;
       s.inBreakoutGate = distFromWall >= 11.8 && distFromWall <= 15.0;
 
       if (Math.random() < 0.35) this.spawnParticles(s, 1, "#bae6fd", "bubble");
@@ -1208,14 +1262,14 @@ export class SwimRaceEngine {
           s.aiNextKickTimer = 0.38;
           s.vx = Math.min(3.55, s.vx + 0.45);
         }
-        if (s.underwaterDistance >= s.aiTargetUnderwater || s.oxygen <= 18) {
-          this.triggerSurfaceBreakout(s, false, true);
+        if (distFromWall >= s.aiTargetUnderwater || s.oxygen <= 18) {
+          this.triggerSurfaceBreakout(s, s.inBreakoutGate);
         }
       } else {
-        if (distFromWall >= 15.15 || s.oxygen <= 0) {
-          this.triggerSurfaceBreakout(s, true, false);
+        if (distFromWall > 15 || s.oxygen <= 0) {
+          this.triggerSurfaceBreakout(s, false);
         } else if (!s.holdingDive && s.underwaterDistance >= 4.8 && s.dolphinKickCount === 0) {
-          this.triggerSurfaceBreakout(s, false, false);
+          this.triggerSurfaceBreakout(s, false);
         }
       }
       return;
@@ -1241,7 +1295,8 @@ export class SwimRaceEngine {
         s.stamina = Math.min(100, s.stamina + 28);
         s.lacticWall = false;
         s.dolphinKickCount = 0;
-        s.dolphinKickSlotConsumed = -1;
+        s.dolphinKickPhase = 0;
+        s.dolphinKickConsumed = false;
         s.holdingDive = s.holdingLeft || s.holdingRight;
         s.vx =
           s.turnQuality === "PERFECT" ? 4.35 : s.turnQuality === "GREAT" ? 3.7 : 2.75;
@@ -1250,6 +1305,9 @@ export class SwimRaceEngine {
           audioEngine.setUnderwater(true);
           if (s.lap === s.totalLaps - 1 && !this.finalLapAnnounced) {
             this.finalLapAnnounced = true;
+            // Change tempo from this beat, without retiming the completed laps.
+            this.beatBasePhase = exactBeat;
+            this.beatBaseElapsed = this.raceElapsed;
             this.bpm = Math.min(140, this.bpm + 8);
             this.beatPeriodSec = 60 / this.bpm;
             audioEngine.setMusic("final_lap");
@@ -1338,14 +1396,10 @@ export class SwimRaceEngine {
     this.tessa.popupText = text;
     this.tessa.popupTone = tone;
     this.tessa.popupTimer = 3.0;
-    this.tessa.signText = text;
-    this.tessa.signTimer = 3.2;
   }
 
   private updateMomTessa(dt: number): void {
     const yohan = this.swimmers[0];
-    this.tessa.animTimer += dt;
-    if (this.tessa.signTimer > 0) this.tessa.signTimer = Math.max(0, this.tessa.signTimer - dt);
     if (this.tessa.popupTimer > 0) this.tessa.popupTimer = Math.max(0, this.tessa.popupTimer - dt);
 
     const targetX = Math.max(
@@ -1448,21 +1502,24 @@ export class SwimRaceEngine {
     kind: Particle3D["kind"]
   ): void {
     for (let i = 0; i < count; i++) {
-      this.particles.push({
-        x: s.xMeters + (Math.random() - 0.5) * 0.6,
-        y: s.laneY + (Math.random() - 0.5) * 0.45,
-        z: s.zMeters + (Math.random() - 0.5) * 0.15,
-        vx: (Math.random() - 0.5) * 2.2 - s.direction * 0.8,
-        vy: (Math.random() - 0.5) * 1.4,
-        vz: kind === "bubble" ? 0.5 + Math.random() * 0.8 : 1.0 + Math.random() * 2.2,
-        size: kind === "ring" ? 12 : kind === "bubble" ? 3.5 : 3 + Math.random() * 3,
-        color,
-        alpha: 1,
-        life: 0,
-        maxLife: kind === "ring" ? 0.45 : kind === "bubble" ? 0.75 : 0.42,
-        gravity: kind === "bubble" ? -0.4 : kind === "ring" ? 0 : -6.5,
-        kind,
-      });
+      const p = this.recycledParticles.pop() ?? {
+        x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0, color, alpha: 1, life: 0,
+        maxLife: 0, gravity: 0, kind,
+      };
+      p.x = s.xMeters + (Math.random() - 0.5) * 0.6;
+      p.y = s.laneY + (Math.random() - 0.5) * 0.45;
+      p.z = s.zMeters + (Math.random() - 0.5) * 0.15;
+      p.vx = (Math.random() - 0.5) * 2.2 - s.direction * 0.8;
+      p.vy = (Math.random() - 0.5) * 1.4;
+      p.vz = kind === "bubble" ? 0.5 + Math.random() * 0.8 : 1.0 + Math.random() * 2.2;
+      p.size = kind === "ring" ? 12 : kind === "bubble" ? 3.5 : 3 + Math.random() * 3;
+      p.color = color;
+      p.alpha = 1;
+      p.life = 0;
+      p.maxLife = kind === "ring" ? 0.45 : kind === "bubble" ? 0.75 : 0.42;
+      p.gravity = kind === "bubble" ? -0.4 : kind === "ring" ? 0 : -6.5;
+      p.kind = kind;
+      this.particles.push(p);
     }
   }
 
@@ -1516,11 +1573,13 @@ export class SwimRaceEngine {
   }
 
   private updateParticles(dt: number): void {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
+    // Compact in draw order. Swapping with the tail changes alpha blending.
+    let live = 0;
+    for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
       p.life += dt;
       if (p.life >= p.maxLife) {
-        this.particles.splice(i, 1);
+        if (p.kind !== "confetti") this.recycledParticles.push(p);
         continue;
       }
       if (p.kind === "ring") {
@@ -1532,24 +1591,29 @@ export class SwimRaceEngine {
         p.z += p.vz * dt;
       }
       p.alpha = 1 - p.life / p.maxLife;
+      if (live !== i) this.particles[live] = p;
+      live++;
     }
+    if (live !== this.particles.length) this.particles.length = live;
 
-    for (let i = this.callouts.length - 1; i >= 0; i--) {
-      const c = this.callouts[i];
+    live = 0;
+    for (const c of this.callouts) {
       c.life += dt;
-      if (c.life >= c.maxLife) {
-        this.callouts.splice(i, 1);
-      }
+      if (c.life < c.maxLife) this.callouts[live++] = c;
     }
+    if (live !== this.callouts.length) this.callouts.length = live;
   }
 
   // ==================== 4K RETINA RENDER CALL ====================
 
   private render(): void {
+    if (!this.ctx) return;
+    this.contextLost = this.ctx.isContextLost?.() === true;
+    if (this.contextLost) return;
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    if (!(rect.width > 0 && rect.height > 0) || !Number.isFinite(rect.width + rect.height)) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = window.devicePixelRatio > 0 ? Math.min(window.devicePixelRatio, 2) : 1;
     const targetW = Math.round(rect.width * dpr);
     const targetH = Math.round(rect.height * dpr);
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
@@ -1609,7 +1673,7 @@ export class SwimRaceEngine {
           id: s.dolphinKickCount + k,
           offsetBeats: offset,
           kind: s.inBreakoutGate && k === 0 ? "BREAKOUT" : "KICK",
-          consumed: false,
+          consumed: k === 0 && s.dolphinKickConsumed && !s.inBreakoutGate,
         });
       }
       return notes;
@@ -1618,23 +1682,26 @@ export class SwimRaceEngine {
     if (s.phase !== "swimming") return notes;
 
     // Look ahead 4 beats so the DDR highway shows exact upcoming arrows!
+    const firstActiveIdx = s.lastConsumedBeat === s.beatIndex || s.beatFrac > 0.85 ? 1 : 0;
     for (let i = 0; i <= 4; i++) {
       const bIdx = s.beatIndex + i;
       const offset = (bIdx + 0.5) - (s.beatIndex + s.beatFrac);
       if (offset < -0.35 || offset > 3.5) continue;
 
+      // A successful hit has already advanced the stroke pattern.
+      const ahead = Math.max(0, i - firstActiveIdx);
       let kind: RhythmNotePreview["kind"] = "L";
-      if (s.turnWindowOpen && i === 0) {
+      if (s.turnWindowOpen && i === firstActiveIdx) {
         kind = "TURN";
       } else if (s.stroke === "freestyle" || s.stroke === "backstroke") {
-        const flip = i % 2 === 1;
+        const flip = ahead % 2 === 1;
         const base = s.expectedSide === "L" ? "L" : "R";
         kind = flip ? (base === "L" ? "R" : "L") : base;
       } else if (s.stroke === "butterfly") {
-        const step = (s.strokeCycleStep + i) % 2;
+        const step = (s.strokeCycleStep + ahead) % 2;
         kind = step === 0 ? "BOTH" : "KICK";
       } else if (s.stroke === "breaststroke") {
-        const step = (s.strokeCycleStep + i) % 3;
+        const step = (s.strokeCycleStep + ahead) % 3;
         kind = step === 0 ? "BOTH" : step === 1 ? "KICK" : "GLIDE";
       }
 
@@ -1663,17 +1730,13 @@ export class SwimRaceEngine {
     }
 
     return {
+      canvasUnavailable: !this.ctx || this.contextLost,
       raceState: this.raceState,
       countdownStage: this.countdownStage,
       elapsed: this.raceElapsed,
       bpm: this.bpm,
-      venue: this.config.venue,
       event: this.event,
       mode: this.config.mode,
-      difficulty: this.config.difficulty,
-      cameraMode: this.camMode,
-      effectiveIsoBlend: this.cam.isoBlend,
-      photoFinishActive: this.raceState === "photo_finish",
       ghostDeltaSec,
       p1: {
         phase: p1.phase,
@@ -1695,7 +1758,7 @@ export class SwimRaceEngine {
         inBreakoutGate: p1.inBreakoutGate,
         needsBreath: p1.needsBreath,
         chargeValue: p1.chargeValue,
-        underwaterDistance: p1.underwaterDistance,
+        underwaterDistance: distanceFromWall(p1),
         distanceMeters: p1.xMeters,
         totalDistanceMeters: p1.totalDistanceMeters,
         finishTime: p1.finishTime,
@@ -1704,7 +1767,7 @@ export class SwimRaceEngine {
         lockoutActive: p1.lockoutTimer > 0,
         lastJudge: p1.lastJudgeTimer > 0 ? p1.lastJudge : null,
         lastJudgeDeltaMs: p1.lastJudgeDeltaMs,
-        beatFrac: p1.beatFrac,
+        beatFrac: p1.phase === "underwater" ? p1.dolphinKickPhase : p1.beatFrac,
         upcomingNotes: this.buildUpcomingNotes(p1),
       },
       p2: p2
@@ -1724,7 +1787,6 @@ export class SwimRaceEngine {
           }
         : undefined,
       tessa: {
-        signText: this.tessa.signText,
         popupText: this.tessa.popupText,
         popupTone: this.tessa.popupTone,
         popupVisible: this.tessa.popupTimer > 0,
@@ -1736,68 +1798,15 @@ export class SwimRaceEngine {
     if (!this.config.onFinish) return;
     const p1 = this.swimmers[0];
 
-    const standingsRaw = this.swimmers
-      .map((sw) => {
-        const rem = Math.max(0, this.event.distanceMeters - sw.totalDistanceMeters);
-        const estTime = sw.finishTime ?? this.raceElapsed + rem / Math.max(2.1, sw.vx);
-        return {
-          name: sw.name,
-          isPlayer: sw.isPlayer,
-          time: Number(estTime.toFixed(2)),
-          rank: 1,
-          capColor: sw.kit.capColor,
-          suitColor: sw.kit.suitPrimary,
-          deltaToWinner: 0,
-        };
-      })
-      .sort((a, b) => a.time - b.time);
-
-    const winTime = standingsRaw[0]?.time ?? 0;
-    const standings = standingsRaw.map((row, idx) => ({
-      ...row,
-      rank: idx + 1,
-      deltaToWinner: Number((row.time - winTime).toFixed(2)),
-    }));
-
-    const p1Row = standings.find((r) => r.name === p1.name);
-    const rank = p1Row ? p1Row.rank : p1.rank;
-    const medal: RaceResult["medal"] =
-      rank === 1 ? "gold" : rank === 2 ? "silver" : rank === 3 ? "bronze" : "none";
-
-    const rhythmAccuracy =
-      p1.totalHits > 0
-        ? Math.min(
-            100,
-            Math.round(
-              ((p1.perfectHits + p1.greatHits * 0.85 + p1.goodHits * 0.5) / p1.totalHits) *
-                100
-            )
-          )
-        : 0;
-
-    // 3-Star Non-Redundant Steam Mastery Checks!
-    const podium = rank <= 3;
-    const cleanRhythm = p1.totalHits >= 6 && rhythmAccuracy >= 78 && p1.cavitationCount <= 1;
-    const championAce = rank === 1 && (p1.maxCombo >= 8 || p1.perfectTurns >= 1 || p1.jumpLabel === "PERFECT POP!");
-    const starsEarned = (podium ? 1 : 0) + (cleanRhythm ? 1 : 0) + (championAce ? 1 : 0);
-
-    // Coins Economy Payout!
-    const baseMedalCoins = medal === "gold" ? 220 : medal === "silver" ? 140 : medal === "bronze" ? 95 : 50;
-    const cleanBonus = p1.totalHits >= 6 && p1.cavitationCount === 0 ? 80 : 0;
-    const comboBonus = Math.min(100, p1.maxCombo * 6);
-    const coinsEarned = baseMedalCoins + cleanBonus + comboBonus;
-
-    const finishTime = p1.finishTime ?? this.raceElapsed;
+    if (p1.finishTime === null) return;
+    const standings = buildStandings(this.swimmers, this.event.distanceMeters, this.raceElapsed);
+    const finishTime = toHundredths(p1.finishTime) / 100;
     this.config.onFinish({
       venueId: this.config.venue.id,
       eventId: this.event.id,
       mode: this.config.mode,
       difficulty: this.config.difficulty,
-      rank,
-      medal,
-      starsEarned,
-      starChecks: { podium, cleanRhythm, championAce },
-      coinsEarned,
+      ...scoreRace(p1, p1.rank),
       finishTime,
       isNewBest: false,
       isNewRecord: finishTime <= this.event.worldRecordTime,
@@ -1806,7 +1815,6 @@ export class SwimRaceEngine {
       jumpLabel: p1.jumpLabel,
       diveAirDistance: p1.diveEntryDistance,
       bestUnderwaterGlide: p1.bestUnderwaterGlide,
-      rhythmAccuracy,
       perfectCount: p1.perfectHits,
       cavitationCount: p1.cavitationCount,
       maxCombo: p1.maxCombo,

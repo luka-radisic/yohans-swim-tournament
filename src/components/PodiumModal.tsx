@@ -38,7 +38,7 @@ export function PodiumModal({
 }: PodiumModalProps) {
   const venue = getVenueById(result.venueId);
   const event = EVENTS[result.eventId];
-  const kit = KITS[kitId];
+  const kit = KITS[kitId] ?? KITS.club125;
   const nextVenue = VENUES.find((v) => v.stage === venue.stage + 1);
 
   const medalStyles = {
@@ -68,8 +68,8 @@ export function PodiumModal({
   }[result.medal];
 
   return (
-    <div className="w-full h-dvh bg-gradient-to-b from-slate-950 via-sky-950 to-slate-950 overflow-y-auto arcade-scroll p-3 sm:p-5 flex items-center justify-center">
-      <div className="pixel-card-gold rounded-2xl w-full max-w-5xl p-4 sm:p-6 space-y-4">
+    <div className="w-full h-dvh bg-gradient-to-b from-slate-950 via-sky-950 to-slate-950 overflow-y-auto arcade-scroll p-3 sm:p-5 flex justify-center">
+      <div className="my-auto min-w-0 pixel-card-gold rounded-2xl w-full max-w-5xl p-4 sm:p-6 space-y-4">
         {/* TOP BANNER: MEDAL + 3-STAR MASTERY + COINS */}
         <div className="flex flex-col md:flex-row items-center justify-between gap-3 border-b-2 border-slate-700/80 pb-3.5">
           <div className="flex items-center gap-3.5">
@@ -84,6 +84,11 @@ export function PodiumModal({
                 {result.isNewBest && (
                   <span className="px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-pixel text-[8px]">
                     NEW PB!
+                  </span>
+                )}
+                {result.isNewRecord && (
+                  <span className="px-2 py-0.5 rounded bg-amber-300 text-slate-950 font-pixel text-[8px]">
+                    WORLD RECORD!
                   </span>
                 )}
                 {result.ghostSaved && (
@@ -157,7 +162,7 @@ export function PodiumModal({
                 <div className="flex items-center gap-1.5">
                   <Trophy className="w-4 h-4 text-amber-400" />
                   <span className="font-pixel text-[10px] text-sky-300">
-                    OFFICIAL 6-LANE RESULTS
+                    6-LANE RESULTS
                   </span>
                 </div>
                 <span className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
@@ -167,8 +172,8 @@ export function PodiumModal({
               <div className="space-y-1">
                 {result.standings.map((row) => (
                   <div
-                    key={`${row.rank}-${row.name}`}
-                    className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold ${
+                    key={row.lane}
+                    className={`flex flex-wrap gap-1 items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold ${
                       row.isPlayer
                         ? "bg-amber-400/20 border border-amber-400 text-amber-200"
                         : "bg-slate-800/70 text-slate-200"
@@ -191,6 +196,7 @@ export function PodiumModal({
                         </span>
                       )}
                       <span className="font-pixel text-[9px] tabular-nums">
+                        {row.estimated && <span className="font-arcade text-xs">Est. </span>}
                         {formatSwimTime(row.time)}s
                       </span>
                     </div>

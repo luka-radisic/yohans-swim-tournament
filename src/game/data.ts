@@ -24,7 +24,6 @@ export const KITS: Record<KitId, KitConfig> = {
     portraitSrc: "/art/hero-yohan.jpg",
     capColor: "#f8fafc",
     capStripe: "#dc2626",
-    capText: "12.5",
     goggleColor: "#22d3ee",
     goggleRim: "#0369a1",
     suitPrimary: "#dc2626",
@@ -41,7 +40,6 @@ export const KITS: Record<KitId, KitConfig> = {
     portraitSrc: "/art/kit-dumaguete.jpg",
     capColor: "#f8fafc",
     capStripe: "#2563eb",
-    capText: "DGTE",
     goggleColor: "#38bdf8",
     goggleRim: "#1d4ed8",
     suitPrimary: "#1d4ed8",
@@ -58,7 +56,6 @@ export const KITS: Record<KitId, KitConfig> = {
     portraitSrc: "/art/kit-nir.jpg",
     capColor: "#059669",
     capStripe: "#facc15",
-    capText: "NIR",
     goggleColor: "#fde047",
     goggleRim: "#047857",
     suitPrimary: "#047857",
@@ -75,7 +72,6 @@ export const KITS: Record<KitId, KitConfig> = {
     portraitSrc: "/art/kit-spacecat.jpg",
     capColor: "#4ade80",
     capStripe: "#9333ea",
-    capText: "CAT",
     goggleColor: "#facc15",
     goggleRim: "#6b21a8",
     suitPrimary: "#312e81",
@@ -108,7 +104,7 @@ export const UPGRADE_INFO: {
     tagline: "Cuts water drag & unlocks laminar speed glow",
     maxLevel: 5,
     costs: [140, 300, 580, 950],
-    effectLabel: (lv) => `-${(lv - 1) * 3}% Drag · +${((lv - 1) * 0.05).toFixed(2)} m/s`,
+    effectLabel: (lv) => `-${(lv - 1) * 3}% Drag · +${((lv - 1) * 0.06).toFixed(2)} m/s`,
   },
   {
     key: "goggles",
@@ -150,7 +146,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 1,
     strokesByLap: ["freestyle"],
     bpm: 128,
-    targetGoldTime: 20.8,
     worldRecordTime: 18.2,
     description:
       "Alternating L → R marks on the 128 BPM beat! Spamming triggers Cavitation Stall — hit every mark cleanly!",
@@ -163,7 +158,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 1,
     strokesByLap: ["butterfly"],
     bpm: 122,
-    targetGoldTime: 21.6,
     worldRecordTime: 19.0,
     description:
       "Yohan's signature Wings of Speed! Beat 1: DUAL PULL (L+R) → Beat 2: DOLPHIN SNAP!",
@@ -176,7 +170,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 2,
     strokesByLap: ["freestyle", "freestyle"],
     bpm: 128,
-    targetGoldTime: 40.5,
     worldRecordTime: 35.8,
     description:
       "Two roaring 50m laps with a precision Flip-Turn Bullseye & 15m underwater push-off!",
@@ -189,7 +182,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 2,
     strokesByLap: ["butterfly", "butterfly"],
     bpm: 124,
-    targetGoldTime: 42.0,
     worldRecordTime: 37.2,
     description:
       "Yohan's NIRAAM 2026 Gold Event! Chain twin-wing butterfly marks + two-hand wall turn!",
@@ -202,7 +194,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 2,
     strokesByLap: ["backstroke", "backstroke"],
     bpm: 126,
-    targetGoldTime: 43.0,
     worldRecordTime: 38.2,
     description:
       "Smooth alternating L → R cadence — count the colorful 5m overhead flags for a blind flip-turn!",
@@ -215,7 +206,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 2,
     strokesByLap: ["breaststroke", "breaststroke"],
     bpm: 120,
-    targetGoldTime: 44.8,
     worldRecordTime: 39.8,
     description:
       "Ultimate Anti-Spam test: Beat 1 PULL → Beat 2 WHIP KICK → Beat 3 GLIDE (DO NOT PRESS!).",
@@ -228,7 +218,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 4,
     strokesByLap: ["freestyle", "freestyle", "freestyle", "freestyle"],
     bpm: 130,
-    targetGoldTime: 79.0,
     worldRecordTime: 71.0,
     description:
       "Four laps of championship pacing, 3 lightning flip-turns, and a final-lap sprint!",
@@ -241,7 +230,6 @@ export const EVENTS: Record<EventKind, EventConfig> = {
     laps: 4,
     strokesByLap: ["butterfly", "backstroke", "breaststroke", "freestyle"],
     bpm: 126,
-    targetGoldTime: 82.0,
     worldRecordTime: 73.5,
     description:
       "Grand Championship Medley! Master all 4 strokes back-to-back: Fly → Back → Breast → Free!",
@@ -271,17 +259,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "50m_free",
     difficulty: 0.78,
     bpm: 124,
-    tagline: "Where 12 Point 5 Swim Club dreams begin!",
     tessaQuote: "Go Yohan! Hit every beat cleanly — show our 12.5 heart!",
     polaroidCaption: "Home Pool Warmup — City of Gentle People!",
-    theme: "dumaguete",
     palette: {
       skyTop: "#0ea5e9",
       skyBottom: "#fde68a",
       waterSurface: "#38bdf8",
       waterMid: "#0284c7",
       waterDeep: "#075985",
-      caustic: "#bae6fd",
       ambientGlow: "#fef08a",
       deckTint: "#f5e6d3",
     },
@@ -297,17 +282,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "100m_fly",
     difficulty: 0.84,
     bpm: 124,
-    tagline: "Wings of Speed — Represent Negros Island Region!",
     tessaQuote: "Bawi ta, Yohan! Fly like NIRAAM Gold, anak!",
     polaroidCaption: "Palarong Pambansa Pride — Wings of Speed!",
-    theme: "palaro",
     palette: {
       skyTop: "#0284c7",
       skyBottom: "#7dd3fc",
       waterSurface: "#22d3ee",
       waterMid: "#0891b2",
       waterDeep: "#155e75",
-      caustic: "#a5f3fc",
       ambientGlow: "#fde047",
       deckTint: "#f1f5f9",
     },
@@ -323,17 +305,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "100m_free",
     difficulty: 0.88,
     bpm: 128,
-    tagline: "Under the gleaming Southeast Asian mega-dome!",
     tessaQuote: "Smooth streamline, Yohan! Ride that 15m underwater!",
     polaroidCaption: "Singapore Mega-Dome Champion!",
-    theme: "singapore",
     palette: {
       skyTop: "#0f172a",
       skyBottom: "#1e3a8a",
       waterSurface: "#2dd4bf",
       waterMid: "#0d9488",
       waterDeep: "#115e59",
-      caustic: "#99f6e4",
       ambientGlow: "#38bdf8",
       deckTint: "#e2e8f0",
     },
@@ -349,17 +328,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "100m_back",
     difficulty: 0.91,
     bpm: 126,
-    tagline: "Hilltop sunset over Sagrada Família & the sea!",
     tessaQuote: "Watch the 5m flags against that Barcelona sunset!",
     polaroidCaption: "Golden Sunset Swim over Barcelona!",
-    theme: "barcelona",
     palette: {
       skyTop: "#7c2d12",
       skyBottom: "#fb923c",
       waterSurface: "#38bdf8",
       waterMid: "#0369a1",
       waterDeep: "#0c4a6e",
-      caustic: "#fed7aa",
       ambientGlow: "#fdba74",
       deckTint: "#fef3c7",
     },
@@ -375,17 +351,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "100m_breast",
     difficulty: 0.94,
     bpm: 120,
-    tagline: "Sunlit Olympic timber arches & roaring stands!",
     tessaQuote: "Pull, kick, GLIDE! Hold still on glide beat!",
     polaroidCaption: "Sydney Olympic Park — Pure Gold Glide!",
-    theme: "sydney",
     palette: {
       skyTop: "#0ea5e9",
       skyBottom: "#bae6fd",
       waterSurface: "#06b6d4",
       waterMid: "#0284c7",
       waterDeep: "#075985",
-      caustic: "#cffafe",
       ambientGlow: "#fef08a",
       deckTint: "#f8fafc",
     },
@@ -401,17 +374,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "100m_fly",
     difficulty: 0.97,
     bpm: 126,
-    tagline: "Sakura petals & electric night Butterfly Finals!",
     tessaQuote: "Wings of speed in Tokyo! Mom is cheering loudest!",
     polaroidCaption: "Tokyo Night Finals under Sakura Skies!",
-    theme: "tokyo",
     palette: {
       skyTop: "#1e1b4b",
       skyBottom: "#4c1d95",
       waterSurface: "#38bdf8",
       waterMid: "#1d4ed8",
       waterDeep: "#1e3a8a",
-      caustic: "#93c5fd",
       ambientGlow: "#f9a8d4",
       deckTint: "#e2e8f0",
     },
@@ -427,17 +397,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "200m_free",
     difficulty: 1.0,
     bpm: 130,
-    tagline: "Glowing neon soap-bubble walls of Olympic history!",
     tessaQuote: "Four laps of pure rhythm! Pace it and rocket home!",
     polaroidCaption: "Electric Night inside the Water Cube!",
-    theme: "beijing",
     palette: {
       skyTop: "#020617",
       skyBottom: "#0c4a6e",
       waterSurface: "#22d3ee",
       waterMid: "#0284c7",
       waterDeep: "#082f49",
-      caustic: "#67e8f9",
       ambientGlow: "#22d3ee",
       deckTint: "#cbd5e1",
     },
@@ -453,17 +420,14 @@ export const VENUES: VenueConfig[] = [
     defaultEvent: "200m_im",
     difficulty: 1.04,
     bpm: 132,
-    tagline: "GRAND FINALS! All 4 strokes under the Eiffel Tower!",
     tessaQuote: "Grand Finals, Yohan! Best swimmer & best son ever!",
     polaroidCaption: "PARIS WORLD CHAMPION — Best Mom Hug!",
-    theme: "paris",
     palette: {
       skyTop: "#0f172a",
       skyBottom: "#312e81",
       waterSurface: "#38bdf8",
       waterMid: "#0284c7",
       waterDeep: "#1e3a8a",
-      caustic: "#fde68a",
       ambientGlow: "#fbbf24",
       deckTint: "#e2e8f0",
     },
@@ -482,8 +446,6 @@ export const RIVALS: RivalProfile[] = [
     skinTone: "#dca579",
     skinShadow: "#b57d52",
     speedBias: 0.96,
-    diveSkill: 0.92,
-    turnSkill: 0.85,
   },
   {
     id: "kenji",
@@ -496,8 +458,6 @@ export const RIVALS: RivalProfile[] = [
     skinTone: "#f1c7a4",
     skinShadow: "#cda07c",
     speedBias: 1.0,
-    diveSkill: 0.96,
-    turnSkill: 0.92,
   },
   {
     id: "leon",
@@ -510,8 +470,6 @@ export const RIVALS: RivalProfile[] = [
     skinTone: "#f3cdb0",
     skinShadow: "#cca182",
     speedBias: 1.02,
-    diveSkill: 0.93,
-    turnSkill: 0.94,
   },
   {
     id: "liam",
@@ -524,8 +482,6 @@ export const RIVALS: RivalProfile[] = [
     skinTone: "#f2c8a2",
     skinShadow: "#cb9e77",
     speedBias: 0.99,
-    diveSkill: 0.89,
-    turnSkill: 0.91,
   },
   {
     id: "wei",
@@ -538,8 +494,6 @@ export const RIVALS: RivalProfile[] = [
     skinTone: "#ecc19c",
     skinShadow: "#c49670",
     speedBias: 1.01,
-    diveSkill: 0.95,
-    turnSkill: 0.9,
   },
 ];
 
@@ -587,42 +541,76 @@ export const DEFAULT_SAVE: SaveProgress = {
   },
 };
 
-const STORAGE_KEY = "yohans_swim_tournament_v2";
-const GHOST_PREFIX = "yohans_swim_ghost_v2:";
+const SAVE_VERSION = 2;
+const STORAGE_KEY = `yohans_swim_tournament_v${SAVE_VERSION}`;
+const GHOST_PREFIX = `yohans_swim_ghost_v${SAVE_VERSION}:`;
+// Even the longest event is 200 m with automatic starts and forward drift.
+const MAX_RACE_SECONDS = 3600;
+
+function count(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
+export function parseProgress(value: unknown): SaveProgress {
+  const result: SaveProgress = {
+    ...DEFAULT_SAVE, upgrades: { ...DEFAULT_SAVE.upgrades }, stats: { ...DEFAULT_SAVE.stats },
+    stageMedals: {}, stageStars: {}, bestTimes: {}, polaroidsUnlocked: [],
+  };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return result;
+  // Original v2 saves used only the storage key to identify the schema.
+  if ("version" in value && value.version !== SAVE_VERSION) return result;
+  const save = value as Partial<SaveProgress>;
+  for (const key of ["unlockAllOverride", "ghostEnabled", "pureTimeTrial", "soundEnabled", "musicEnabled", "voicesEnabled"] as const) {
+    if (typeof save[key] === "boolean") result[key] = save[key];
+  }
+  if (typeof save.selectedKit === "string" && Object.prototype.hasOwnProperty.call(KITS, save.selectedKit)) {
+    result.selectedKit = save.selectedKit;
+  }
+  if (save.difficulty === "pro") result.difficulty = save.difficulty;
+  if (save.cameraMode === "iso" || save.cameraMode === "side") result.cameraMode = save.cameraMode;
+  result.coins = count(save.coins, DEFAULT_SAVE.coins);
+  result.unlockedStage = Math.min(VENUES.length, Math.max(1, count(save.unlockedStage)));
+  for (const { key, maxLevel } of UPGRADE_INFO) {
+    result.upgrades[key] = Math.min(maxLevel, Math.max(1, count(save.upgrades?.[key])));
+  }
+  for (const key of Object.keys(result.stats) as (keyof SaveProgress["stats"])[]) {
+    if (key !== "bestReaction") result.stats[key] = count(save.stats?.[key]);
+  }
+  const reaction = save.stats?.bestReaction;
+  if (typeof reaction === "number" && reaction >= 0 && reaction <= MAX_RACE_SECONDS) {
+    result.stats.bestReaction = reaction;
+  }
+  for (const { id } of VENUES) {
+    const medal = save.stageMedals?.[id];
+    if (medal === "gold" || medal === "silver" || medal === "bronze") result.stageMedals[id] = medal;
+    const stars = save.stageStars?.[id];
+    if (stars !== undefined) result.stageStars[id] = Math.min(3, count(stars));
+    if (Array.isArray(save.polaroidsUnlocked) && save.polaroidsUnlocked.includes(id)) {
+      result.polaroidsUnlocked.push(id);
+    }
+    for (const event of EVENT_LIST) {
+      const key = `${id}:${event.id}`;
+      const time = save.bestTimes?.[key];
+      const ticks = typeof time === "number" ? toHundredths(time) : 0;
+      if (ticks > 0 && ticks <= MAX_RACE_SECONDS * 100) result.bestTimes[key] = ticks / 100;
+    }
+  }
+  return result;
+}
 
 export function loadProgress(): SaveProgress {
-  if (typeof window === "undefined") return { ...DEFAULT_SAVE };
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SAVE };
-    const parsed = JSON.parse(raw) as Partial<SaveProgress>;
-    return {
-      ...DEFAULT_SAVE,
-      ...parsed,
-      upgrades: {
-        ...DEFAULT_SAVE.upgrades,
-        ...(parsed.upgrades ?? {}),
-      },
-      stageMedals: { ...(parsed.stageMedals ?? {}) },
-      stageStars: { ...(parsed.stageStars ?? {}) },
-      bestTimes: { ...(parsed.bestTimes ?? {}) },
-      polaroidsUnlocked: Array.isArray(parsed.polaroidsUnlocked)
-        ? parsed.polaroidsUnlocked
-        : [],
-      stats: {
-        ...DEFAULT_SAVE.stats,
-        ...(parsed.stats ?? {}),
-      },
-    };
+    const raw = typeof window !== "undefined" && window.localStorage.getItem(STORAGE_KEY);
+    return parseProgress(raw ? JSON.parse(raw) : null);
   } catch {
-    return { ...DEFAULT_SAVE };
+    return parseProgress(null);
   }
 }
 
 export function saveProgress(progress: SaveProgress): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...progress, version: SAVE_VERSION }));
   } catch {
     // ignore storage errors
   }
@@ -634,7 +622,18 @@ export function loadGhostReplay(venueId: string, eventId: EventKind): GhostFrame
     const raw = window.localStorage.getItem(`${GHOST_PREFIX}${venueId}:${eventId}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as GhostFrame[];
-    return Array.isArray(parsed) && parsed.length > 5 ? parsed : null;
+    if (!Array.isArray(parsed) || parsed.length <= 5 || parsed.length > MAX_RACE_SECONDS * 20) return null;
+    const valid = parsed.every((frame, i) =>
+      frame && [frame.t, frame.x, frame.z, frame.d].every(Number.isFinite) &&
+      frame.t >= 0 && frame.t <= MAX_RACE_SECONDS && Math.abs(frame.z) <= POOL_LENGTH_METERS &&
+      (i === 0 || (frame.t > parsed[i - 1].t && frame.d >= parsed[i - 1].d)) &&
+      frame.x >= 0 && frame.x <= POOL_LENGTH_METERS &&
+      frame.d >= 0 && frame.d <= EVENTS[eventId].distanceMeters &&
+      (frame.dir === 1 || frame.dir === -1) &&
+      EVENTS[eventId].strokesByLap.includes(frame.stroke) &&
+      ["block_ready", "block_charge", "dive_air", "underwater", "swimming", "flip_turn", "finished"].includes(frame.phase)
+    );
+    return valid ? parsed : null;
   } catch {
     return null;
   }
@@ -644,23 +643,31 @@ export function saveGhostReplay(
   venueId: string,
   eventId: EventKind,
   frames: GhostFrame[]
-): void {
-  if (typeof window === "undefined") return;
+): boolean {
+  if (typeof window === "undefined") return false;
   try {
     window.localStorage.setItem(
       `${GHOST_PREFIX}${venueId}:${eventId}`,
       JSON.stringify(frames)
     );
+    return true;
   } catch {
-    // ignore storage quota
+    return false;
   }
 }
 
+export function toHundredths(seconds: number): number {
+  const scaled = seconds * 100;
+  if (!Number.isFinite(scaled) || scaled < 0 || scaled > Number.MAX_SAFE_INTEGER) return 0;
+  // Guard decimal half-hundredths such as 1.005 against binary rounding error.
+  return Math.round(scaled + scaled * Number.EPSILON);
+}
+
 export function formatSwimTime(seconds: number): string {
-  const clamped = Math.max(0, seconds);
-  const mins = Math.floor(clamped / 60);
-  const secs = Math.floor(clamped % 60);
-  const hundredths = Math.floor((clamped - Math.floor(clamped)) * 100);
+  const ticks = toHundredths(seconds);
+  const mins = Math.floor(ticks / 6000);
+  const secs = Math.floor(ticks / 100) % 60;
+  const hundredths = ticks % 100;
   const ss = secs.toString().padStart(2, "0");
   const hh = hundredths.toString().padStart(2, "0");
   return mins > 0 ? `${mins}:${ss}.${hh}` : `${ss}.${hh}`;

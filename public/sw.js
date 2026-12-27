@@ -26,7 +26,6 @@ const PRECACHE_ASSETS = [
   "/audio/voices/tessa-go.mp3",
   "/audio/voices/tessa-wings.mp3",
   "/audio/voices/tessa-bawi.mp3",
-  "/audio/voices/tessa-dive.mp3",
   "/audio/voices/tessa-champ.mp3",
   "/audio/voices/tessa-proud.mp3",
   "/audio/voices/tessa-spam.mp3",
@@ -35,10 +34,8 @@ const PRECACHE_ASSETS = [
   "/audio/voices/tessa-false.mp3",
   "/audio/voices/ref-marks.mp3",
   "/audio/voices/ref-start.mp3",
-  "/audio/voices/ref-turn.mp3",
   "/audio/voices/ref-final.mp3",
   "/audio/voices/ref-gold.mp3",
-  "/audio/voices/ref-record.mp3",
   "/audio/voices/ref-splash.mp3",
   "/audio/voices/ref-breakout.mp3",
   "/audio/voices/ref-photo.mp3",
@@ -54,23 +51,28 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith("yohan-swim-v") && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
 });
 
 async function handleRangeAudio(request) {
-  const cached = await caches.match(request, { ignoreSearch: true });
+  const cached = await caches.match(request, { cacheName: CACHE_NAME, ignoreSearch: true });
   if (!cached) return fetch(request);
   const rangeHeader = request.headers.get("range");
   if (!rangeHeader) return cached;
 
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  // Ignore unsupported ranges and serve the complete cached file.
+  if (!match || (!match[1] && !match[2])) return cached;
   const buf = await cached.arrayBuffer();
   const total = buf.byteLength;
-  const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
-  const start = match ? parseInt(match[1], 10) : 0;
-  const end = match && match[2] ? Math.min(total - 1, parseInt(match[2], 10)) : total - 1;
+  const start = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+  if (start > end) {
+    return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${total}` } });
+  }
   const chunk = buf.slice(start, end + 1);
 
   return new Response(chunk, {
@@ -90,7 +92,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  if (url.pathname.startsWith("/audio/") && req.headers.get("range")) {
+  if (url.origin === self.location.origin && url.pathname.startsWith("/audio/") && req.headers.get("range")) {
     event.respondWith(handleRangeAudio(req));
     return;
   }
@@ -99,22 +101,24 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put("/", copy));
+          if (res.ok && url.pathname === "/") {
+            const copy = res.clone();
+            event.waitUntil(caches.open(CACHE_NAME).then((c) => c.put("/", copy)).catch(() => {}));
+          }
           return res;
         })
-        .catch(() => caches.match("/", { ignoreSearch: true }))
+        .catch(() => caches.match("/", { cacheName: CACHE_NAME, ignoreSearch: true }))
     );
     return;
   }
 
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => {
+    caches.match(req, { cacheName: CACHE_NAME, ignoreSearch: true }).then((hit) => {
       if (hit) return hit;
       return fetch(req).then((res) => {
-        if (res.ok && (url.origin === self.location.origin || url.hostname.includes("fonts.g"))) {
+        if (res.status === 200 && url.origin === self.location.origin) {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          event.waitUntil(caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {}));
         }
         return res;
       });

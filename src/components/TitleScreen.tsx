@@ -53,7 +53,6 @@ export function TitleScreen({
 
   const handleAction = (fn: () => void) => {
     audioEngine.unlock();
-    audioEngine.preloadVoices();
     audioEngine.playUiClick();
     audioEngine.setMusic("menu");
     fn();

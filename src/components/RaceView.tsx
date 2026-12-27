@@ -81,8 +81,7 @@ export function RaceView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<SwimRaceEngine | null>(null);
   const [hud, setHud] = useState<RaceHudSnapshot | null>(null);
-  const hudRef = useRef<RaceHudSnapshot | null>(null);
-  hudRef.current = hud;
+  const spaceHeld = useRef(false);
 
   const [paused, setPaused] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
@@ -96,6 +95,10 @@ export function RaceView({
     const canvas = canvasRef.current;
     if (!canvas) return;
     setPaused(false);
+    setP1LeftDown(false);
+    setP1RightDown(false);
+    spaceHeld.current = false;
+    setHud(null);
 
     const engine = new SwimRaceEngine(canvas, {
       venue,
@@ -112,9 +115,20 @@ export function RaceView({
       onFinish: (res) => onFinishRef.current(res),
     });
     engineRef.current = engine;
+    const pauseWhenHidden = () => {
+      if (!document.hidden) return;
+      spaceHeld.current = false;
+      engine.setPaused(true);
+      setPaused(true);
+      setP1LeftDown(false);
+      setP1RightDown(false);
+    };
+    document.addEventListener("visibilitychange", pauseWhenHidden);
+    pauseWhenHidden();
     engine.start();
 
     return () => {
+      document.removeEventListener("visibilitychange", pauseWhenHidden);
       engine.stop();
       engineRef.current = null;
     };
@@ -134,12 +148,12 @@ export function RaceView({
 
   const togglePause = useCallback(() => {
     audioEngine.playUiClick();
-    setPaused((prev) => {
-      const next = !prev;
-      engineRef.current?.setPaused(next);
-      return next;
-    });
-  }, []);
+    spaceHeld.current = false;
+    engineRef.current?.setPaused(!paused);
+    setP1LeftDown(false);
+    setP1RightDown(false);
+    setPaused(!paused);
+  }, [paused]);
 
   const handleRestart = useCallback(() => {
     audioEngine.playUiClick();
@@ -155,6 +169,7 @@ export function RaceView({
         togglePause();
         return;
       }
+      if (paused && code !== "KeyR") return;
       if (code === "KeyC") {
         cycleCamera();
         return;
@@ -193,21 +208,10 @@ export function RaceView({
           eng.handleInputDown(0, "R");
         } else if (code === "Space") {
           e.preventDefault();
-          const cur = hudRef.current;
-          if (cur?.p1.phase === "underwater" && cur.p1.inBreakoutGate) {
-            eng.triggerManualBreakout(0);
-          } else if (
-            cur?.p1.cheerMeter &&
-            cur.p1.cheerMeter >= 100 &&
-            cur.p1.phase === "swimming" &&
-            cur.p1.stroke !== "butterfly" &&
-            cur.p1.stroke !== "breaststroke"
-          ) {
-            eng.triggerTessaBoost(0);
-          } else {
+          spaceHeld.current = eng.handleSpaceDown();
+          if (spaceHeld.current) {
             setP1LeftDown(true);
             setP1RightDown(true);
-            eng.handleInputDown(0, "BOTH");
           }
         } else if (code === "KeyW" || code === "ArrowUp") {
           e.preventDefault();
@@ -240,7 +244,8 @@ export function RaceView({
         } else if (code === "KeyD" || code === "ArrowRight") {
           setP1RightDown(false);
           eng.handleInputUp(0, "R");
-        } else if (code === "Space") {
+        } else if (code === "Space" && spaceHeld.current) {
+          spaceHeld.current = false;
           setP1LeftDown(false);
           setP1RightDown(false);
           eng.handleInputUp(0, "BOTH");
@@ -254,7 +259,7 @@ export function RaceView({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [mode, togglePause, cycleCamera, handleRestart]);
+  }, [mode, paused, togglePause, cycleCamera, handleRestart]);
 
   const p1 = hud?.p1;
   const isStart = p1?.phase === "block_ready" || p1?.phase === "block_charge";
@@ -367,6 +372,11 @@ export function RaceView({
       {/* MAIN 4K RETINA DUAL-CAMERA CANVAS STAGE */}
       <main className="relative flex-1 min-h-0 w-full bg-slate-950 overflow-hidden">
         <canvas ref={canvasRef} className="w-full h-full block" />
+        {hud?.canvasUnavailable && (
+          <div role="status" className="absolute inset-x-0 top-1/3 text-center text-amber-200">
+            Pool view unavailable. Timing and controls are still active.
+          </div>
+        )}
 
         {/* EXPRESSIVE OLLIOLLI-STYLE MOM TESSA CORNER POPUP (ZERO OCCLUSION!) */}
         {hud?.tessa.popupVisible && hud.tessa.popupText && (
@@ -464,7 +474,7 @@ export function RaceView({
       </main>
 
       {/* BOTTOM TACTILE CONTROLLER DOCK (ERGONOMIC FOR iPAD, FOLD 7, MOBILE & DESKTOP!) */}
-      <footer className="shrink-0 z-20 bg-slate-950 border-t border-sky-500/40 px-2.5 sm:px-5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <footer inert={paused} className="shrink-0 z-20 bg-slate-950 border-t border-sky-500/40 px-2.5 sm:px-5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <div className="max-w-5xl mx-auto grid grid-cols-[1fr_auto_1fr] items-stretch gap-2.5 sm:gap-4">
           {/* LEFT THUMB PAD */}
           <button

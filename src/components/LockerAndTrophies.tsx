@@ -37,7 +37,7 @@ export function LockerRoomScreen({
 }: {
   progress: SaveProgress;
   onSelectKit: (id: KitId) => void;
-  onBuyUpgrade: (key: keyof UpgradeLevels, cost: number) => void;
+  onBuyUpgrade: (key: keyof UpgradeLevels) => void;
   onTogglePureTrial: () => void;
   onBack: () => void;
 }) {
@@ -66,6 +66,7 @@ export function LockerRoomScreen({
 
         <div className="flex items-center gap-2">
           <button
+            aria-pressed={progress.pureTimeTrial}
             onClick={() => {
               audioEngine.playUiClick();
               onTogglePureTrial();
@@ -142,7 +143,7 @@ export function LockerRoomScreen({
                         disabled={!canAfford}
                         onClick={() => {
                           audioEngine.playUpgradeChime();
-                          onBuyUpgrade(u.key, cost);
+                          onBuyUpgrade(u.key);
                         }}
                         className={`arcade-btn px-3 py-1.5 rounded-lg font-pixel text-[8px] flex items-center gap-1 ${
                           canAfford

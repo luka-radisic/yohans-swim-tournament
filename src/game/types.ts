@@ -54,7 +54,6 @@ export interface KitConfig {
   portraitSrc: string;
   capColor: string;
   capStripe: string;
-  capText: string;
   goggleColor: string;
   goggleRim: string;
   suitPrimary: string;
@@ -73,7 +72,6 @@ export interface EventConfig {
   laps: number;
   strokesByLap: StrokeType[];
   bpm: number;
-  targetGoldTime: number;
   worldRecordTime: number;
   description: string;
 }
@@ -89,7 +87,6 @@ export interface VenueConfig {
   defaultEvent: EventKind;
   difficulty: number;
   bpm: number;
-  tagline: string;
   tessaQuote: string;
   polaroidCaption: string;
   palette: {
@@ -98,19 +95,9 @@ export interface VenueConfig {
     waterSurface: string;
     waterMid: string;
     waterDeep: string;
-    caustic: string;
     ambientGlow: string;
     deckTint: string;
   };
-  theme:
-    | "dumaguete"
-    | "palaro"
-    | "singapore"
-    | "barcelona"
-    | "sydney"
-    | "tokyo"
-    | "beijing"
-    | "paris";
 }
 
 export interface RivalProfile {
@@ -124,18 +111,6 @@ export interface RivalProfile {
   skinTone: string;
   skinShadow: string;
   speedBias: number;
-  diveSkill: number;
-  turnSkill: number;
-}
-
-export interface WakeNode {
-  x: number; // world meters
-  y: number; // lane center meters
-  age: number;
-  width: number;
-  intensity: number;
-  cavitation: boolean;
-  gold: boolean;
 }
 
 export interface GhostFrame {
@@ -186,7 +161,7 @@ export interface SwimmerState {
   maxOxygen: number;
   underwaterDistance: number;
   dolphinKickPhase: number; // 0..1
-  dolphinKickSlotConsumed: number;
+  dolphinKickConsumed: boolean;
   dolphinKickCount: number;
   bestUnderwaterGlide: number;
   inBreakoutGate: boolean;
@@ -225,7 +200,6 @@ export interface SwimmerState {
   perfectHits: number;
   greatHits: number;
   goodHits: number;
-  missHits: number;
   totalHits: number;
 
   // Flip Turn Bullseye
@@ -241,7 +215,10 @@ export interface SwimmerState {
   boostCount: number;
 
   // Wake Ribbon Pool
-  wake: WakeNode[];
+  wake: number[]; // sampled X positions, oldest first
+  wakeOriginX: number;
+  wakeCavitation: boolean;
+  wakeGold: boolean;
   wakeSampleTimer: number;
 
   // Finish
@@ -265,13 +242,9 @@ export type TessaMood =
 export interface TessaState {
   xMeters: number;
   mood: TessaMood;
-  animTimer: number;
-  signText: string;
-  signTimer: number;
   popupText: string;
   popupTimer: number;
   popupTone: "hype" | "warn" | "gold";
-  megaphoneWaveTimer: number;
 }
 
 export interface Particle3D {
@@ -306,22 +279,18 @@ export interface FloatingCallout {
 export interface RhythmNotePreview {
   id: number;
   offsetBeats: number; // 0 = right on hit gate, positive = upcoming
-  kind: "L" | "R" | "BOTH" | "KICK" | "GLIDE" | "BREATH" | "TURN" | "BREAKOUT";
+  kind: "L" | "R" | "BOTH" | "KICK" | "GLIDE" | "TURN" | "BREAKOUT";
   consumed: boolean;
 }
 
 export interface RaceHudSnapshot {
+  canvasUnavailable: boolean;
   raceState: "countdown" | "racing" | "photo_finish" | "finished";
   countdownStage: "ready" | "marks" | "go";
   elapsed: number;
   bpm: number;
-  venue: VenueConfig;
   event: EventConfig;
   mode: GameMode;
-  difficulty: DifficultyMode;
-  cameraMode: CameraMode;
-  effectiveIsoBlend: number;
-  photoFinishActive: boolean;
   ghostDeltaSec: number | null; // negative = AHEAD of PB Ghost!
   p1: {
     phase: SwimmerPhase;
@@ -370,7 +339,6 @@ export interface RaceHudSnapshot {
     finishTime: number | null;
   };
   tessa: {
-    signText: string;
     popupText: string;
     popupTone: "hype" | "warn" | "gold";
     popupVisible: boolean;
@@ -408,6 +376,8 @@ export interface RaceResult {
   newlyUnlockedStage?: number;
   newlyUnlockedKit?: KitId;
   standings: {
+    lane: number;
+    estimated: boolean;
     name: string;
     isPlayer: boolean;
     time: number;
